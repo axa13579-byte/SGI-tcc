@@ -113,7 +113,7 @@ async function signIn(token) {
     const j = await r.json();
     if (!j.ok) {
       auth.state = 'out';
-      auth.err = j.error === 'not_allowed' ? `${j.email} 還沒加進登入名單，請找區幹部幫你加。` : j.error === 'bad_scope' ? '你在登入名單上的「範圍」沒填好，請找區幹部確認。' : '登入失敗（' + j.error + '），請再試一次。';
+      auth.err = j.error === 'not_allowed' ? `${j.email} 還沒加進登入名單，請找區幹部幫你加。` : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : '登入失敗（' + j.error + '），請再試一次。';
     } else {
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j })); } catch (e) {}
       applyLive(j); ['meetings', 'attend', 'roster', 'encourage'].forEach(k => delete pages[k].st); toast('歡迎，' + (j.me.name || j.me.email));
