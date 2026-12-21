@@ -122,7 +122,7 @@ function readRecs_(ss, inScope) {
  * 只能登記自己範圍內、名單上有的人。
  */
 function checkin_(ss, req, me, rows, inScope) {
-  const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100).replace(/^[=+\-@\t\r]+/, '').trim();
+  const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100).replace(/^[=+\-@\s]+/, '');
   if (!d || !ev) return { ok: false, error: 'bad_event' };
   const items = (req.items || []).slice(0, 800);
   const lock = LockService.getScriptLock();
