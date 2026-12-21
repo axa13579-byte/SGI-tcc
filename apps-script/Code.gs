@@ -240,6 +240,7 @@ function readMeetings_() {
     tabs.push({ hq: hq, month: t.y + '.' + ('0' + t.mo).slice(-2), days: Object.keys(days).map(k => days[k]).sort() });
     let br = '', area = '';
     const cell = (r, i) => (i >= 0 ? String(v[r][i] || '').trim() : '');
+    const off = (i, n) => (i >= 0 ? i + n : -1);
     for (let r = sub + 1; r < v.length; r++) {
       if (cell(r, iBr)) br = cell(r, iBr);
       if (cell(r, iArea)) area = cell(r, iArea);
@@ -261,8 +262,8 @@ function readMeetings_() {
       }
       list.push({
         hq: hq, br: br, area: area, grp: grp, wd: wd, time: cell(r, iTime), date: date,
-        guideT: cell(r, iGuide), guide: cell(r, iGuide + 1), guideTel: cell(r, iGuide + 2),
-        goshoT: cell(r, iGosho), gosho: cell(r, iGosho + 1), goshoTel: cell(r, iGosho + 2),
+        guideT: cell(r, iGuide), guide: cell(r, off(iGuide, 1)), guideTel: cell(r, off(iGuide, 2)),
+        goshoT: cell(r, iGosho), gosho: cell(r, off(iGosho, 1)), goshoTel: cell(r, off(iGosho, 2)),
         host: cell(r, iHost), addr: cell(r, iAddr), tel: cell(r, iTel), note: cell(r, iNote),
         youth: isRed_(bg[r][iGrp])
       });
