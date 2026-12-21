@@ -105,7 +105,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -195,17 +195,18 @@ function sheetId_(urlOrId) {
   return m ? m[1] : '';
 }
 
-function meetingsFor_(me) {
+function meetingsFor_(me, inScope) {
   let all;
   try {
     const cache = CacheService.getScriptCache();
-    const hit = cache.get('meetings_v1');
+    const hit = cache.get('meetings_v2');
     if (hit) all = JSON.parse(hit);
-    else { all = readMeetings_(); try { cache.put('meetings_v1', JSON.stringify(all), 300); } catch (e) {} }
+    else { all = readMeetings_(); try { cache.put('meetings_v2', JSON.stringify(all), 300); } catch (e) {} }
   } catch (e) {
     return { error: String(e && e.message || e), list: [] };
   }
-  const list = me.scope === '全區' ? all.list : all.list.filter(m => norm_(m.hq) === norm_(me.hq) || (!me.hq && (norm_(m.br) === norm_(me.br) || norm_(m.area) === norm_(me.area))));
+  // 跟名單一樣：區看全部、本部看本部、支部看支部、地區看地區
+  const list = all.list.filter(m => inScope(m));
   return { tabs: all.tabs, list: list };
 }
 
@@ -215,7 +216,7 @@ function readMeetings_() {
   const ss = SpreadsheetApp.openById(id);
   const latest = {};
   ss.getSheets().forEach(sh => {
-    const m = sh.getName().trim().match(/^(.+?本部)\s*(\d{4})\D(\d{1,2})/);
+    const m = sh.getName().match(/([\u4e00-\u9fff]{1,6}?本部)\s*(\d{4})\D(\d{1,2})/);
     if (!m) return;
     const key = Number(m[2]) * 100 + Number(m[3]);
     if (!latest[m[1]] || latest[m[1]].key < key) latest[m[1]] = { key: key, sh: sh, y: Number(m[2]), mo: Number(m[3]) };
@@ -240,6 +241,7 @@ function readMeetings_() {
     tabs.push({ hq: hq, month: t.y + '.' + ('0' + t.mo).slice(-2), days: Object.keys(days).map(k => days[k]).sort() });
     let br = '', area = '';
     const cell = (r, i) => (i >= 0 ? String(v[r][i] || '').trim() : '');
+    const off = (i, n) => (i >= 0 ? i + n : -1);
     for (let r = sub + 1; r < v.length; r++) {
       if (cell(r, iBr)) br = cell(r, iBr);
       if (cell(r, iArea)) area = cell(r, iArea);
@@ -261,8 +263,8 @@ function readMeetings_() {
       }
       list.push({
         hq: hq, br: br, area: area, grp: grp, wd: wd, time: cell(r, iTime), date: date,
-        guideT: cell(r, iGuide), guide: cell(r, iGuide + 1), guideTel: cell(r, iGuide + 2),
-        goshoT: cell(r, iGosho), gosho: cell(r, iGosho + 1), goshoTel: cell(r, iGosho + 2),
+        guideT: cell(r, iGuide), guide: cell(r, off(iGuide, 1)), guideTel: cell(r, off(iGuide, 2)),
+        goshoT: cell(r, iGosho), gosho: cell(r, off(iGosho, 1)), goshoTel: cell(r, off(iGosho, 2)),
         host: cell(r, iHost), addr: cell(r, iAddr), tel: cell(r, iTel), note: cell(r, iNote),
         youth: isRed_(bg[r][iGrp])
       });
