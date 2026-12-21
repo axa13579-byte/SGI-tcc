@@ -275,16 +275,31 @@ pages.roster = () => {
   const st = pages.roster.st || (pages.roster.st = { f: '全部', q: '' });
   const ar = myAreas(), ppl = myPeople();
   const fil = p => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && hasT(p, '創價班')) || (st.f === '學生部' && /大學部|研究生部|高中部|國中部/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && p.month === 0)) && (!st.q || (p.name + p.talent + p.group).includes(st.q));
+  const hqOf = a => a.staff === 1 || !a.hq ? '區級' : a.hq;
+  const keys = [...new Set(ar.map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : 0));
+  if (!keys.includes(st.hq)) st.hq = keys[0];
+  const showAll = !!st.q || keys.length < 2;
+  const tabsHtml = keys.length > 1 && !st.q ? `<div class="tabs" style="grid-template-columns:repeat(${keys.length},minmax(0,1fr))">${keys.map(k => { const n = ar.filter(a => hqOf(a) === k).reduce((s, a) => s + a.people.filter(fil).length, 0); return `<button class="${st.hq === k ? 'on' : ''}" data-rhq="${esc(k)}">${esc(k)}<small>${n} 人</small></button>`; }).join('')}</div>` : '';
+  const hqColor = a => hqOf(a) === '區級' ? '#FFC20E' : /中興/.test(a.hq) ? R : B;
+  const sections = [];
+  (showAll ? keys : [st.hq]).forEach(k => {
+    const inK = ar.filter(a => hqOf(a) === k);
+    if (k === '區級') return sections.push([showAll && keys.length > 1 ? '區級' : '', inK]);
+    const brs = [...new Set(inK.map(a => a.br || ''))];
+    brs.forEach(b => sections.push([(showAll && keys.length > 1 ? k + '・' : '') + (b ? strip(b) + '支部' : '本部幹部'), inK.filter(a => (a.br || '') === b).sort((x, y) => (y.staff || 0) - (x.staff || 0))]));
+  });
+  const card = (a, i) => { const ps = a.people.filter(fil); const att = store.get('att', {}); return `<details class="ar card" style="padding:0;border-left:6px solid ${hqColor(a)}" ${ar.length === 1 || st.q || st.f !== '全部' ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${a.staff ? (a.staff === 1 ? '台中中區' : a.staff === 2 ? esc(a.hq) : esc(a.hq ? a.hq + '・' : '') + esc(a.br) + '支部') + '・不屬於單一地區的幹部' : `${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組`}</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
+    ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small></div>${!p.leader ? `<span class="tag ${p.month + (att[p.name + a.name] || 0) ? 'b' : 'y'}">本月 ${p.month + (att[p.name + a.name] || 0)} 次</span>` : ''}${telOf(p, a.name)}</div>`).join('')}</details>`; };
   return `${head('home', role.title)}
   ${title('MY TEAM', '我的', '名單', '')}
   <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><div style="font-size:14px">${esc(role.name)}・${esc(role.label)}</div><div style="display:flex;align-items:baseline;gap:8px"><span class="num big">${ppl.length}</span><span style="font-weight:700">位男子部在你的範圍</span></div>
-   <div class="stat3"><div><span class="num">${ar.length}</span>地區</div><div><span class="num">${ar.reduce((s, a) => s + a.groups, 0)}</span>組</div><div><span class="num">${ppl.filter(p => p.leader).length}</span>幹部</div></div></div>
+   <div class="stat3"><div><span class="num">${ar.filter(a => !a.staff).length}</span>地區</div><div><span class="num">${ar.reduce((s, a) => s + a.groups, 0)}</span>組</div><div><span class="num">${ppl.filter(p => p.leader).length}</span>幹部</div></div></div>
   ${roleSelect()}
   <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別或人才單位" value="${esc(st.q)}" aria-label="搜尋名單"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
   <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>登記活動出席</span><span style="color:var(--y);font-size:13px">選活動・點名字・送出 →</span></a>
-  <div class="areas" style="margin:14px 20px 0;display:flex;flex-direction:column;gap:12px">${ar.map((a, i) => { const ps = a.people.filter(fil); const att = store.get('att', {}); return `<details class="ar card" style="padding:0;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}" ${ar.length === 1 || st.q || st.f !== '全部' ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${a.staff ? (a.staff === 1 ? '台中中區' : a.staff === 2 ? esc(a.hq) : esc(a.hq ? a.hq + '・' : '') + esc(a.br) + '支部') + '・不屬於單一地區的幹部' : `${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組`}</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
-    ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small></div>${!p.leader ? `<span class="tag ${p.month + (att[p.name + a.name] || 0) ? 'b' : 'y'}">本月 ${p.month + (att[p.name + a.name] || 0)} 次</span>` : ''}${telOf(p, a.name)}</div>`).join('')}</details>`; }).join('')}</div>
+  ${tabsHtml}
+  ${sections.map(([h, list]) => `${h ? `<h3 class="grp" style="margin:20px 20px 0;font-size:15px;color:var(--mute)">${esc(h)}</h3>` : ''}<div class="areas" style="margin:10px 20px 0;display:flex;flex-direction:column;gap:12px">${list.map(card).join('')}</div>`).join('')}
   <p class="note">${live() ? '名單來自試算表「名單」分頁，只有登入的幹部看得到自己範圍的人。' : '幹部姓名來自組織圖；部員姓名、年齡、電話和出席次數目前是示範資料，接上學會會員系統匯出的名單後會換成真的。'}</p>`;
 };
 
@@ -403,6 +418,7 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.del) { store.set('docs', store.get('docs', []).filter(x => x.id !== d.del)); toast('已刪除'); return rerender(); }
   if (d.rf) { pages.roster.st.f = d.rf; return rerender(); }
+  if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
   if (t.id === 'tickAll') { const s = pages.attend.st; const a = areas.find(x => x.name === s.area); const all = a.people.every(p => s.tick[p.name]); a.people.forEach(p => s.tick[p.name] = !all); return rerender(); }
