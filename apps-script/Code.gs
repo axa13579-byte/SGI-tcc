@@ -202,9 +202,9 @@ function meetingsFor_(me, inScope) {
   let all;
   try {
     const cache = CacheService.getScriptCache();
-    const hit = cache.get('meetings_v2');
+    const hit = cache.get('meetings_v3');
     if (hit) all = JSON.parse(hit);
-    else { all = readMeetings_(); try { cache.put('meetings_v2', JSON.stringify(all), 300); } catch (e) {} }
+    else { all = readMeetings_(); try { cache.put('meetings_v3', JSON.stringify(all), 300); } catch (e) {} }
   } catch (e) {
     return { error: String(e && e.message || e), list: [] };
   }
@@ -313,7 +313,8 @@ function isRed_(hex) {
   const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (!m) return false;
   const r = parseInt(m[1], 16), g = parseInt(m[2], 16), b = parseInt(m[3], 16);
-  return r > 180 && r - Math.max(g, b) > 30;
+  // 紅色和粉紅（例如 #ff0000、#f4cccc、#ead1dc）都算；黃色、橘色、白色不算
+  return r > 180 && r - g >= 20 && b >= g - 10;
 }
 
 /* ---------- 創價班執勤表 ----------
