@@ -283,7 +283,7 @@ pages.files = () => {
   return `${head('home', '資料')}
   ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
   ${roleSelect()}
-  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
+  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料 <span class="tag y" style="vertical-align:middle">試作</span></h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
      <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px"><option>全國區長會資料</option><option>男子部資料</option><option>其他</option></select></label></div>
@@ -291,7 +291,7 @@ pages.files = () => {
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${i ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px"></div>
-    <button class="btn" type="submit" style="width:100%;margin-top:12px">上傳並通知大家</button></form></section>` : ''}
+    <button class="btn" type="submit" style="width:100%;margin-top:12px">加入清單（試作：只存在這台裝置）</button></form></section>` : ''}
   <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
   ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" data-del="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
@@ -365,7 +365,7 @@ app.addEventListener('submit', e => {
   const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';
   const docs = store.get('docs', []);
   picked.forEach(f => { const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); blobs[id] = URL.createObjectURL(f); docs.push({ id, name: f.name, size: f.size, month, kind, lv, at: Date.now() }); });
-  store.set('docs', docs); toast('已上傳 ' + picked.length + ' 個檔案到' + lv); picked = []; rerender();
+  store.set('docs', docs); toast('已加入 ' + picked.length + ' 個檔案（試作版，只有這台裝置看得到）'); picked = []; rerender();
 });
 render();
 }
