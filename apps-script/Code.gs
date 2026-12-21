@@ -89,8 +89,11 @@ function handle_(req) {
   if (req.action === 'duty_save') return dutySave_(req, me);
   if (req.action === 'meet_role') return meetRole_(ss, req, me, inScope);
   if (req.action === 'ev_role') return evRoleSave_(ss, req, me);
-  if (req.action === 'care_add') return careAdd_(ss, req, me, rows, inScope);
-  if (req.action === 'care_del') return careDel_(ss, req, me, inScope);
+  // 關懷紀錄只給幹部（職務不是部員／會員，或區級），而且看不到寫自己的紀錄
+  const careLead = me.scope === '全區' || (!!me.role && !/部員|會員/.test(me.role));
+  const careScope = c => careLead && inScope(c) && !(me.listedName && c.name === me.listedName);
+  if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -111,7 +114,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: readCares_(ss, inScope) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -125,13 +128,9 @@ function readRecs_(ss, inScope) {
   })).filter(r => r.d && r.d >= from && r.name && inScope(r)).map(r => ({ d: r.d, ev: r.ev, name: r.name, area: r.area }));
 }
 
-/**
- * 網站在某場活動打勾／取消打勾。req = { action:'checkin', d:'2026-12-28', ev:'四部區會', items:[{ name, area, on }] }
- * 只能登記自己範圍內、名單上有的人。
- */
 /* ---------- 關懷紀錄（電訪、家訪）----------
  * 分頁「關懷紀錄」：一次電訪或家訪一列。
- * 看得到的人：範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）。
+ * 看得到的人：範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）；部員看不到，也看不到寫自己的紀錄。
  * 刪除：寫的人自己，或區級。
  */
 const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間'];
@@ -167,7 +166,7 @@ function careAdd_(ss, req, me, rows, inScope) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try {
-    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName || me.name) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
+    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
   } finally { lock.releaseLock(); }
   return { ok: true, cares: readCares_(ss, inScope) };
 }
@@ -179,13 +178,17 @@ function careDel_(ss, req, me, inScope) {
     if (!sh || row < 2 || row > sh.getLastRow()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
     const r = sh.getRange(row, 1, 1, CARE_HEAD.length).getDisplayValues()[0];
     if (String(r[1]).trim() !== String(req.name || '').trim() || String(r[8]).trim() !== String(req.at || '').trim()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
-    const mine = String(r[7]).trim() === (safe_(me.listedName || me.name) || me.email);
+    const mine = !!me.listedName && String(r[7]).trim() === safe_(me.listedName);
     if (!(me.scope === '全區' || mine) || !inScope({ hq: r[2], br: r[3], area: r[4] })) return { ok: false, error: 'no_permission' };
     sh.deleteRow(row);
   } finally { lock.releaseLock(); }
   return { ok: true, cares: readCares_(ss, inScope) };
 }
 
+/**
+ * 網站在某場活動打勾／取消打勾。req = { action:'checkin', d:'2026-12-28', ev:'四部區會', items:[{ name, area, on }] }
+ * 只能登記自己範圍內、名單上有的人。
+ */
 function checkin_(ss, req, me, rows, inScope) {
   const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100).replace(/^[=+\-@\s]+/, '');
   if (!d || !ev) return { ok: false, error: 'bad_event' };
