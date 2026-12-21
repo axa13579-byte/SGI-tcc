@@ -82,6 +82,7 @@ function handle_(req) {
   });
 
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
+  if (req.action === 'recs') return { ok: true, recs: readRecs_(ss, inScope) };
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
