@@ -1,0 +1,156 @@
+/**
+ * 台中中區男子部網站：名單後端（Google Apps Script）
+ *
+ * 放在「名單試算表」裡：擴充功能 → Apps Script，把這整份貼上。
+ * 網站送來 Google 登入的身分證明，這裡確認是誰、查「登入名單」分頁，
+ * 只回傳他職務範圍內的人。真實名單只存在你的試算表，不會進 GitHub。
+ *
+ * 試算表要有三個分頁（第一次可執行 setup() 自動建立）：
+ *   登入名單：Gmail｜姓名｜職務｜範圍（全區／本部／支部／地區）｜本部｜支部｜地區
+ *   名單：    姓名｜職務｜本部｜支部｜地區｜組｜人才單位｜電話｜年齡
+ *   出席：    姓名｜地區｜月份（2026-11）｜出席次數      ← 可以先空著
+ */
+
+// 把 Google Cloud 建立的「OAuth 用戶端 ID」貼在這裡（結尾是 .apps.googleusercontent.com）
+const CLIENT_ID = '732779929108-8fcsrm8g8agacrtf28e62q4bk3k90978.apps.googleusercontent.com';
+const TZ = 'Asia/Taipei';
+
+function doGet() {
+  return json_({ ok: true, msg: '名單後端運作中' });
+}
+
+function doPost(e) {
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    return json_(handle_(req));
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+function handle_(req) {
+  const email = verifyToken_(req.idToken);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const users = readTab_(ss, '登入名單');
+  const u = users.find(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
+  if (!u) return { ok: false, error: 'not_allowed', email: email };
+
+  const me = {
+    email: email,
+    name: pick_(u, ['姓名']),
+    role: pick_(u, ['職務']),
+    scope: pick_(u, ['範圍', '層級']).replace(/^區$/, '全區'),
+    hq: pick_(u, ['本部']),
+    br: pick_(u, ['支部']),
+    area: pick_(u, ['地區'])
+  };
+  const LV = { '全區': 0, '本部': 1, '支部': 2, '地區': 3 };
+  if (!(me.scope in LV)) return { ok: false, error: 'bad_scope', email: email };
+  const need = [null, 'hq', 'br', 'area'][LV[me.scope]];
+  if (need && !me[need]) return { ok: false, error: 'bad_scope', email: email };
+
+  const inScope = p => {
+    if (me.scope === '全區') return true;
+    if (me.scope === '本部') return norm_(p.hq) === norm_(me.hq);
+    if (me.scope === '支部') return norm_(p.br) === norm_(me.br) && (!me.hq || !p.hq || norm_(p.hq) === norm_(me.hq));
+    return norm_(p.area) === norm_(me.area) && (!me.br || !p.br || norm_(p.br) === norm_(me.br));
+  };
+
+  const now = new Date();
+  const thisM = Utilities.formatDate(now, TZ, 'yyyy-MM');
+  const prevM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 15), TZ, 'yyyy-MM');
+  const att = {};
+  readTab_(ss, '出席').forEach(r => {
+    const m = monthOf_(r['月份']);
+    if (m !== thisM && m !== prevM) return;
+    const k = pick_(r, ['姓名']) + '|' + norm_(pick_(r, ['地區']));
+    att[k] = att[k] || { month: 0, prev: 0 };
+    att[k][m === thisM ? 'month' : 'prev'] += Number(pick_(r, ['出席次數', '次數'])) || 0;
+  });
+
+  const people = readTab_(ss, '名單').map(r => {
+    const p = {
+      name: pick_(r, ['姓名']),
+      role: pick_(r, ['職務']) || '部員',
+      hq: pick_(r, ['本部']),
+      br: pick_(r, ['支部']),
+      area: pick_(r, ['地區']),
+      group: pick_(r, ['組', '組別']),
+      talent: pick_(r, ['人才單位']),
+      tel: phone_(pick_(r, ['電話', '手機'])),
+      age: pick_(r, ['年齡'])
+    };
+    const a = att[p.name + '|' + norm_(p.area)] || {};
+    p.month = a.month || 0;
+    p.prev = a.prev || 0;
+    return p;
+  }).filter(p => p.name && inScope(p));
+
+  return { ok: true, me: me, people: people, month: thisM };
+}
+
+/** 確認 Google 登入的身分證明是真的、是給這個網站的 */
+function verifyToken_(tok) {
+  if (!tok) throw new Error('no_token');
+  const cache = CacheService.getScriptCache();
+  const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tok));
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(tok), { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('bad_token');
+  const t = JSON.parse(res.getContentText());
+  if (t.aud !== CLIENT_ID) throw new Error('bad_client');
+  if (['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) < 0) throw new Error('bad_issuer');
+  if (String(t.email_verified) !== 'true') throw new Error('email_not_verified');
+  if (Number(t.exp) * 1000 < Date.now()) throw new Error('expired');
+  const email = String(t.email).toLowerCase();
+  cache.put(key, email, Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000))));
+  return email;
+}
+
+function readTab_(ss, name) {
+  const sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getDataRange().getDisplayValues();
+  const h = v[0].map(x => String(x).trim());
+  return v.slice(1).map(row => {
+    const o = {};
+    h.forEach((k, i) => { if (k) o[k] = String(row[i]).trim(); });
+    return o;
+  });
+}
+function pick_(o, keys) { for (const k of keys) if (o[k]) return String(o[k]).trim(); return ''; }
+function norm_(s) { return String(s || '').trim().replace(/(本部|支部|地區)$/, ''); }
+function monthOf_(s) {
+  const m = String(s || '').match(/(\d{4})\D+(\d{1,2})/);
+  return m ? m[1] + '-' + ('0' + m[2]).slice(-2) : '';
+}
+function phone_(s) {
+  const d = String(s || '').replace(/[^\d+]/g, '');
+  return /^9\d{8}$/.test(d) ? '0' + d : (d ? String(s).trim() : '');
+}
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** 第一次用：在編輯器上方選 setup 按「執行」，會建好三個分頁和標題列 */
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tabs = {
+    '登入名單': ['Gmail', '姓名', '職務', '範圍', '本部', '支部', '地區'],
+    '名單': ['姓名', '職務', '本部', '支部', '地區', '組', '人才單位', '電話', '年齡'],
+    '出席': ['姓名', '地區', '月份', '出席次數']
+  };
+  Object.keys(tabs).forEach(n => {
+    const sh = ss.getSheetByName(n) || ss.insertSheet(n);
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, tabs[n].length).setValues([tabs[n]]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+    if (n === '名單') sh.getRange('H:H').setNumberFormat('@');
+    if (n === '出席') sh.getRange('C:C').setNumberFormat('@');
+  });
+  const me = Session.getEffectiveUser().getEmail();
+  const login = ss.getSheetByName('登入名單');
+  if (me && login.getLastRow() === 1) login.appendRow([me, '（你的名字）', '區男子部長', '全區', '', '', '']);
+}
