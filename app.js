@@ -249,7 +249,9 @@ pages.meetings = () => {
   const row = m => {
     const o = st.open === m.grp;
     return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(m.grp)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
-    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div>${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
+    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
+      ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}
+      ${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
       <p style="margin:10px 0 4px;font-size:14px">屋主 <b>${esc(m.host || '—')}</b></p>
       ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
       ${m.tel ? m.tel.split(/\s+/).filter(Boolean).map(t => `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(t.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(t)}</a></div>`).join('') : ''}</div>` : ''}</div>`;
@@ -623,6 +625,17 @@ async function flushAtt() {
     rerender();
   } catch (e) { toast('網路不穩，沒存到，請再勾一次'); }
 }
+async function saveRole(k, fd) {
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'meet_role', hq: k.hq, area: k.area, grp: k.grp, mc: fd.mc, relax: fd.relax }) });
+    const j = await r.json();
+    if (!j.ok) return toast(j.error === 'no_permission' ? '這一場不在你的範圍內' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）');
+    const m = meetings.find(x => (x.hq || '') === k.hq && x.area === k.area && x.grp === k.grp);
+    if (m) { m.mc = j.mc; m.relax = j.relax; }
+    if (auth.meet && auth.meet.list) { const x = auth.meet.list.find(x => (x.hq || '') === k.hq && x.area === k.area && x.grp === k.grp); if (x) { x.mc = j.mc; x.relax = j.relax; } try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.meetings = auth.meet; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
+    toast('已存好・' + k.grp + '組'); rerender();
+  } catch (e) { toast('網路不穩，沒存到，請再試一次'); }
+}
 async function saveDuty(was, fields, del) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'duty_save', row: was && was.row || 0, was: was && was.row ? { d: was.d, ev: was.ev } : null, fields, del: !!del }) });
@@ -633,6 +646,11 @@ async function saveDuty(was, fields, del) {
   } catch (e) { toast('網路不穩，沒存到，請再試一次'); }
 }
 app.addEventListener('submit', e => {
+  if (e.target.classList && e.target.classList.contains('roleForm')) {
+    e.preventDefault();
+    const f = e.target, fd = Object.fromEntries(new FormData(f));
+    return saveRole({ hq: f.dataset.hq, area: f.dataset.area, grp: f.dataset.grp }, fd);
+  }
   if (e.target.id === 'dutyForm') {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
