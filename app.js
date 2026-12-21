@@ -13,8 +13,10 @@ const WK = ['日','一','二','三','四','五','六'];
 const STRIPES = '<svg class="stripes" aria-hidden="true" viewBox="0 0 200 130"><path d="M40 -10 L210 90 L210 120 L10 -10Z" fill="#1F4AA8"/><path d="M100 -10 L210 55 L210 75 L72 -10Z" fill="#FFC20E"/><path d="M150 -10 L210 25 L210 40 L128 -10Z" fill="#D7263D"/></svg>';
 const PHONE = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
 
-$('#stripTheme').textContent = D.settings.theme;
-$('#stripSlogan').textContent = D.settings.slogan;
+// 年度主題、口號：登入後用試算表「設定」分頁的，記在這台裝置，下次沒登入也顯示新的
+try { Object.assign(D.settings, JSON.parse(localStorage.getItem('zq_settings') || '{}')); } catch (e) {}
+const applySettings = o => { if (o && typeof o === 'object') { Object.assign(D.settings, o); try { localStorage.setItem('zq_settings', JSON.stringify(o)); } catch (e) {} } $('#stripTheme').textContent = D.settings.theme; $('#stripSlogan').textContent = D.settings.slogan; };
+applySettings();
 
 /* ---------- 組織與身分 ---------- */
 const areas = [];
@@ -90,6 +92,8 @@ function applyLive(j) {
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
   auth.state = 'in'; auth.me = me; auth.err = '';
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
+  if (j.settings) applySettings(j.settings);
+  auth.goals = j.goals || null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -188,13 +192,34 @@ const telOf = (p, area) => live() ? (p.tel ? tel(p.tel, p.name) : '') : tel(fake
 /* ---------- 頁面 ---------- */
 const pages = {};
 
+// 首頁「廣布目標」：登入後讀試算表「地區目標」「簽卡名單」分頁（依自己的範圍加總）；沒登入顯示範例
+function goalBlock(sample) {
+  const lg = live() ? auth.goals : null;
+  const goals = live() ? ((lg && lg.goals) || []).map((x, i) => [x.n, x.a, x.g, [B, Y, R, B][i % 4]]) : sample;
+  const sign = live() ? (lg ? lg.sign : null) : 2 * Math.max(1, Math.ceil(myAreas().length / 3));
+  if (live() && !goals.length && sign == null) return '';
+  return `<section class="sec"><div class="sechead"><h2>廣布目標・${esc(role.title.split('・').pop())}</h2>${live() ? '' : '<span class="sample">示範數字</span>'}</div>
+    <div class="card" style="display:flex;flex-direction:column;gap:14px">
+    ${goals.map(([n, a, g, c]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700"><span>${esc(n)}</span><span><span class="num" style="font-size:20px;color:${c}">${a}</span> / ${g}</span></div><div class="bar" style="margin-top:6px"><i style="width:${g ? Math.min(100, Math.round(a / g * 100)) : 0}%;background:${c === Y ? '#FFC20E' : c}"></i></div></div>`).join('')}
+    ${sign != null ? `<div style="background:#FDE7EA;border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:700"><span>今年新簽卡</span><span><span class="num" style="font-size:22px;color:var(--r)">${sign}</span> 人</span></div>` : ''}
+    </div></section>`;
+}
+// 首頁「座談會週」：照目前的座談會表算日期和場次
+function meetWeek() {
+  const ds = meetings.filter(m => m.date).map(m => m.date).sort((a, b) => a - b);
+  if (!meetings.length) return live() ? '座談會表還沒有資料，看座談會表 →' : '看座談會表 →';
+  const md = d => (d.getMonth() + 1) + '/' + d.getDate();
+  const y = meetings.filter(m => m.youth).length;
+  const span = ds.length ? md(ds[0]) + (ds.length > 1 && +ds[ds.length - 1] !== +ds[0] ? '–' + md(ds[ds.length - 1]) : '') + ' ' : '';
+  const over = ds.length && ds[ds.length - 1] < today;
+  return `${y ? '<span class="tag y">青年主打</span>' : ''}${span}共 ${meetings.length} 場座談會${y ? `，${y} 場青年主打` : ''}${over ? '（已結束，等下個月的表）' : '，一起去衝！'}`;
+}
 pages.home = () => {
   const ppl = myPeople();
   const upcoming = events.filter(e => e.d >= today && inScopeEv(e))[0];
   const follow = ppl.filter(needCare).length;
   const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
   const tiles = [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
-  const youthWeek = meetings.filter(m => m.youth && m.date).length;
   return `
   <div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>
   <a class="fire" href="#fire"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#FFC20E" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/></svg>抽火種</a></div>
@@ -223,12 +248,8 @@ pages.home = () => {
     ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
   </div></section>
   <section class="sec"><div class="sechead"><h2>座談會週</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>
-    <a class="banner" href="#meetings" style="margin:0;width:100%"><span class="tag y">青年主打</span>1/17 那週有 ${youthWeek} 場青年主打，一起去衝！</a></section>
-  <section class="sec"><div class="sechead"><h2>廣布目標・${esc(role.title.split('・').pop())}</h2><span class="sample">示範數字</span></div>
-    <div class="card" style="display:flex;flex-direction:column;gap:14px">
-    ${goals.map(([n, a, g, c]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700"><span>${n}</span><span><span class="num" style="font-size:20px;color:${c}">${a}</span> / ${g}</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.round(a / g * 100)}%;background:${c === Y ? '#FFC20E' : c}"></i></div></div>`).join('')}
-    <div style="background:#FDE7EA;border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:700"><span>今年新簽卡</span><span><span class="num" style="font-size:22px;color:var(--r)">${2 * Math.max(1, Math.ceil(myAreas().length / 3))}</span> 人</span></div>
-    </div></section>`;
+    <a class="banner" href="#meetings" style="margin:0;width:100%">${meetWeek()}</a></section>
+  ${goalBlock(goals)}`;
 };
 
 const EV_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
@@ -650,7 +671,7 @@ pages.files = () => {
   ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
   ${roleSelect()}
   ${hlCards(0)}
-  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料 <span class="tag y" style="vertical-align:middle">試作</span></h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
+  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
      <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px"><option>全國區長會資料</option><option>男子部資料</option><option>其他</option></select></label></div>
@@ -663,7 +684,7 @@ pages.files = () => {
   ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
   <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
-   ${[['座談會表（試算表）', '#files'], ['男子部雲端資料夾', '#files'], ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${u}" style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
+   ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
   <p class="note">${liveDocs() ? '檔案存在區男子部長的雲端硬碟（不公開），只有登入、而且有權限的幹部能在這裡看：「區級以上」只有區級看得到，「地區級以上」所有幹部都看得到。PDF 和圖片可以直接看內容，Word、PPT 請下載或先存成 PDF 再上傳。' : ''}</p><p class="note" style="${liveDocs() ? 'display:none' : ''}">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
 };
 
