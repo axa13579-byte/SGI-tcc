@@ -175,14 +175,24 @@ details.ar summary .num{font-size:26px}
 .tbl tr.sub{background:#F4F6FB}.tbl tr.sub th{font-weight:700}
 .tbl tr.tot{background:var(--ink);color:#fff}.tbl tr.tot th{font-weight:900}
 
-/* 抽火種：蓋著的卡片 */
-.qback{display:block;margin:16px 20px 0;width:calc(100% - 40px);min-height:340px;border:0;border-radius:26px;padding:0;cursor:pointer;color:#fff;font:inherit;background:linear-gradient(160deg,rgba(16,24,40,.35),rgba(16,24,40,.85)),url(hero.jpg) center/cover;box-shadow:0 10px 30px rgba(16,24,40,.18);overflow:hidden;position:relative}
-.qback::before{content:"";position:absolute;inset:12px;border:2px solid rgba(255,194,14,.7);border-radius:18px;pointer-events:none}
-.qb-in{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:340px}
-.qb-in b{font-size:30px;font-weight:900;letter-spacing:6px}
-.qb-in small{font-size:14px;color:#FFE08A}
-.qback:active{transform:scale(.98)}
-.qcard.flip{animation:qflip .55s ease-out}
+/* 抽火種：三張牌 */
+.hand{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:22px 20px 0;perspective:900px}
+.pcard{position:relative;display:block;width:100%;border:0;padding:0;font:inherit;border-radius:16px;aspect-ratio:2/3}
+.pcard.back{height:0;padding-top:150%;cursor:pointer;color:#fff;background:radial-gradient(circle at 50% 38%,#3A66C9 0,#1F4AA8 45%,#132F70 100%);box-shadow:0 10px 24px rgba(19,47,112,.35);transition:transform .2s}
+.pcard.back:nth-child(1){transform:rotate(-5deg) translateY(6px)}.pcard.back:nth-child(3){transform:rotate(5deg) translateY(6px)}
+.pcard.back:hover,.pcard.back:focus-visible{transform:translateY(-8px) rotate(0)}
+.pcard.back::before{content:"";position:absolute;inset:0;border-radius:16px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.06) 0 6px,transparent 6px 12px);pointer-events:none}
+.pc-frame{position:absolute;inset:7px;border:1.5px solid #FFC20E;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.pc-frame::after{content:"";position:absolute;inset:4px;border:1px solid rgba(255,194,14,.45);border-radius:8px}
+.pc-frame b{font-size:20px;font-weight:900;letter-spacing:4px}
+.pc-frame small{font-family:Anton,sans-serif;font-size:11px;letter-spacing:2px;color:#FFE08A}
+.pcard.face{display:flex;flex-direction:column;margin:18px auto 0;width:calc(100% - 40px);max-width:380px;aspect-ratio:auto;min-height:460px;padding:26px 24px 22px;border-radius:24px;background:linear-gradient(180deg,#FFFDF6,#FFF6DD);box-shadow:0 14px 34px rgba(16,24,40,.16),inset 0 0 0 2px #E9C46A,inset 0 0 0 7px #FFFDF6,inset 0 0 0 8px rgba(215,38,61,.35);color:var(--ink);overflow:hidden}
+.pcard.face::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:linear-gradient(90deg,var(--r) 0 33.3%,var(--y) 33.3% 66.6%,var(--b) 66.6%)}
+.pc-top{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;color:var(--r);letter-spacing:1px}
+.pc-q{flex:1;display:flex;flex-direction:column;justify-content:center;font-family:'Noto Serif TC','Noto Sans TC',serif;font-size:21px;line-height:1.9;margin:18px 0;white-space:pre-line;text-align:justify}
+.pc-by{display:flex;flex-direction:column;align-items:center;gap:4px;border-top:1px dashed #E9C46A;padding-top:14px;text-align:center}
+.pc-by b{font-size:16px;letter-spacing:4px}.pc-by small{font-size:13px;color:var(--mute)}
+.pcard.flip{animation:qflip .6s ease-out}
 @keyframes qflip{from{transform:perspective(900px) rotateY(90deg);opacity:.2}to{transform:none;opacity:1}}
-@media (prefers-reduced-motion:reduce){.qcard.flip{animation:none}}
-@media (min-width:1000px){.qback{margin-left:0;margin-right:0;max-width:720px}}
+@media (prefers-reduced-motion:reduce){.pcard.flip{animation:none}.pcard.back{transition:none}}
+@media (min-width:1000px){.hand{max-width:620px;margin-left:0;margin-right:0;gap:18px}.pcard.face{margin-left:0}.pc-q{font-size:24px}}
