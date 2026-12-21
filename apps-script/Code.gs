@@ -12,7 +12,7 @@
  */
 
 // 把 Google Cloud 建立的「OAuth 用戶端 ID」貼在這裡（結尾是 .apps.googleusercontent.com）
-const CLIENT_ID = '貼上用戶端ID.apps.googleusercontent.com';
+const CLIENT_ID = '732779929108-8fcsrm8g8agacrtf28e62q4bk3k90978.apps.googleusercontent.com';
 const TZ = 'Asia/Taipei';
 
 function doGet() {
