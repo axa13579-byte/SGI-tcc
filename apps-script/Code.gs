@@ -88,6 +88,7 @@ function handle_(req) {
   if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
   if (req.action === 'duty_save') return dutySave_(req, me);
   if (req.action === 'meet_role') return meetRole_(ss, req, me, inScope);
+  if (req.action === 'ev_role') return evRoleSave_(ss, req, me);
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -108,7 +109,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_() };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -309,6 +310,54 @@ function meetRole_(ss, req, me, inScope) {
   } finally { lock.releaseLock(); }
 }
 
+/* ---------- 活動擔當（場控、司儀、音控、副唱導）----------
+ * 分頁「活動擔當」：一個活動一列，在網站「行事曆」每個活動下面填。
+ * 區級可以填所有活動；本部的人可以填自己本部的活動（活動名稱開頭是本部名稱）。
+ */
+const EVROLE_HEAD = ['日期', '活動', '場控', '司儀', '音控', '副唱導1', '副唱導2', '最後修改'];
+const EVROLE_KEYS = ['ctrl', 'emcee', 'sound', 'sub1', 'sub2'];
+const evRoleKey_ = (d, ev) => d + '|' + String(ev || '').replace(/[\s　]/g, '');
+function evRoleSheet_(ss) {
+  let sh = ss.getSheetByName('活動擔當');
+  if (!sh) {
+    sh = ss.insertSheet('活動擔當');
+    sh.getRange(1, 1, 1, EVROLE_HEAD.length).setValues([EVROLE_HEAD]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
+    sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(2, 220);
+  }
+  return sh;
+}
+function evRoleRows_(sh) {
+  const have = {};
+  if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues().forEach((r, i) => { have[evRoleKey_(dutyDate_(r[0]), r[1])] = i + 2; });
+  return have;
+}
+function readEvRoles_(ss) {
+  const sh = ss.getSheetByName('活動擔當');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const from = Utilities.formatDate(new Date(Date.now() - 31 * 864e5), TZ, 'yyyy-MM-dd');
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 7).getDisplayValues().map(r => {
+    const o = { d: dutyDate_(r[0]), ev: String(r[1]).trim() };
+    EVROLE_KEYS.forEach((k, j) => { o[k] = String(r[2 + j] || '').trim(); });
+    return o;
+  }).filter(o => o.d && o.ev && o.d >= from);
+}
+function evRolesSafe_(ss) { try { return { list: readEvRoles_(ss) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function evRoleSave_(ss, req, me) {
+  const d = dateOf_(req.d), ev = safe_(req.ev, 80), f = req.fields || {};
+  if (!d || !ev) return { ok: false, error: 'bad_event' };
+  const hq = (ev.match(/^\s*([\u4e00-\u9fff]{1,6}?本部)/) || [])[1] || '';
+  if (me.scope !== '全區' && !(hq && norm_(me.hq) === norm_(hq))) return { ok: false, error: 'no_permission' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = evRoleSheet_(ss), have = evRoleRows_(sh), k = evRoleKey_(d, ev);
+    const cur = have[k] ? sh.getRange(have[k], 1, 1, 7).getDisplayValues()[0] : null;
+    const vals = [d, ev].concat(EVROLE_KEYS.map((key, j) => f[key] === undefined ? (cur ? cur[2 + j] : '') : safe_(f[key], 40)), [(me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]);
+    if (cur) sh.getRange(have[k], 1, 1, vals.length).setValues([vals]); else sh.appendRow(vals);
+    return { ok: true, evroles: evRolesSafe_(ss) };
+  } finally { lock.releaseLock(); }
+}
+
 function isRed_(hex) {
   const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (!m) return false;
@@ -321,8 +370,8 @@ function isRed_(hex) {
  * 分頁「創價班」：一場活動一列，日期近的排上面。負責人直接在試算表填，或區級在網站上新增、修改。
  * 放在「設定」分頁「創價班試算表」那格的試算表裡；沒填就放在這份名單試算表。
  */
-const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '創價班1', '創價班2', '創價班3', '場控', '司儀', '音控', '副唱導1', '副唱導2', '備註', '最後修改'];
-const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 's1', 's2', 's3', 'ctrl', 'emcee', 'sound', 'sub1', 'sub2', 'note'];
+const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '創價班1', '創價班2', '創價班3', '備註', '最後修改'];
+const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 's1', 's2', 's3', 'note'];
 const DUTY_ROLE_COLS = ['場控', '司儀', '音控', '副唱導1', '副唱導2'];
 
 function dutySheet_() {
@@ -337,32 +386,45 @@ function dutySheet_() {
     sh.getRange('B:B').setNumberFormat('@');
     sh.getRange('E:E').setNumberFormat('@');
     sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 4, 140);
-    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '', '', '', '', '', '']]).setFontColor('#98A2B3');
+    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '']]).setFontColor('#98A2B3');
   }
   let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
-  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) {
+  if (DUTY_HEAD.slice(0, DUTY_HEAD.length - 1).some((k, i) => h[i] !== k)) {
     // 要換欄位：先拿鎖再重讀一次，避免兩個人同時登入換兩次
     const lock = LockService.getScriptLock();
     const mine = !lock.hasLock();
     if (mine) lock.waitLock(20000);
     try { h = migrateDuty_(sh); } finally { if (mine) lock.releaseLock(); }
   }
-  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
+  if (DUTY_HEAD.slice(0, DUTY_HEAD.length - 1).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
 }
 function migrateDuty_(sh) {
-  let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  const W = DUTY_HEAD.length + DUTY_ROLE_COLS.length;
+  let h = sh.getRange(1, 1, 1, W).getDisplayValues()[0].map(x => String(x).trim());
   if (h[6] === '內場' && h[7] === '外場') {
     // 舊版欄位（內場、外場）換成 創價班1、2、3
     sh.insertColumnAfter(8);
     sh.getRange(1, 7, 1, 3).setValues([['創價班1', '創價班2', '創價班3']]);
     if (sh.getLastRow() >= 2 && /^（範例）/.test(String(sh.getRange(2, 3).getDisplayValue()))) sh.getRange(2, 7, 1, 3).setValues([['班員姓名', '班員姓名', '班員姓名']]);
-    h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+    h = sh.getRange(1, 1, 1, W).getDisplayValues()[0].map(x => String(x).trim());
   }
-  if (h[8] === '創價班3' && h[9] === '備註' && h[10] === '最後修改') {
-    // 加上 場控、司儀、音控、副唱導1、副唱導2（放在 創價班3 後面，原本的備註、最後修改往右移）
-    sh.insertColumnsAfter(9, DUTY_ROLE_COLS.length);
-    sh.getRange(1, 10, 1, DUTY_ROLE_COLS.length).setValues([DUTY_ROLE_COLS]);
+  if (h[8] === '創價班3' && DUTY_ROLE_COLS.every((k, i) => h[9 + i] === k)) {
+    // 場控、司儀、音控、副唱導 改到「活動擔當」分頁：已填的搬過去，再把這 5 欄拿掉
+    if (sh.getLastRow() >= 2) {
+      const v = sh.getRange(2, 1, sh.getLastRow() - 1, 14).getDisplayValues();
+      const ss = SpreadsheetApp.getActiveSpreadsheet(), rs = evRoleSheet_(ss);
+      const have = evRoleRows_(rs);
+      v.forEach(r => {
+        const roles = r.slice(9, 14).map(x => String(x).trim());
+        const d = dutyDate_(r[0]), ev = String(r[2]).trim();
+        if (!d || !ev || /^（範例）/.test(ev) || !roles.some(Boolean)) return;
+        const k = evRoleKey_(d, ev);
+        const row = [d, ev].concat(roles, ['從創價班分頁搬過來']);
+        if (have[k]) rs.getRange(have[k], 1, 1, row.length).setValues([row]); else { rs.appendRow(row); have[k] = rs.getLastRow(); }
+      });
+    }
+    sh.deleteColumns(10, DUTY_ROLE_COLS.length);
     h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   }
   return h;
@@ -508,7 +570,7 @@ function dutySave_(req, me) {
     if (cur) DUTY_KEYS.forEach((k, j) => { if (f[k] === undefined) f[k] = cur[j]; });
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
-    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.ctrl, 40), safe_(f.emcee, 40), safe_(f.sound, 40), safe_(f.sub1, 40), safe_(f.sub2, 40), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
     return { ok: true, duty: dutyList_() };
