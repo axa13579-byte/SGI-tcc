@@ -72,11 +72,16 @@ function applyLive(j) {
   areas.forEach(a => { a.people = []; a.head = ''; a.vice = []; });
   const extra = {};
   j.people.forEach(p => {
-    let a = areas.find(x => strip(x.name) === strip(p.area) && (!p.br || strip(x.br) === strip(p.br)));
-    if (!a) { const k = strip(p.area) || '未分'; a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1 }); }
+    let a = p.area ? areas.find(x => !x.staff && strip(x.name) === strip(p.area) && (!p.br || strip(x.br) === strip(p.br))) : null;
+    if (!p.area) {
+      const k = p.br ? strip(p.br) + '支部幹部' : p.hq ? strip(p.hq) + '本部幹部' : '區幹部';
+      a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1, staff: p.br ? 3 : p.hq ? 2 : 1 });
+    } else if (!a) { const k = strip(p.area) || '未分'; a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1 }); }
     a.people.push({ name: p.name, role: p.role || '部員', leader: isLeader(p.role), group: p.group || '', talent: p.talent || '', age: p.age || '', tel: p.tel || '', month: p.month || 0, prev: p.prev || 0 });
   });
-  Object.values(extra).forEach(a => areas.push(a));
+  const ex = Object.values(extra);
+  ex.filter(a => a.staff).sort((x, y) => x.staff - y.staff).reverse().forEach(a => areas.unshift(a));
+  ex.filter(a => !a.staff).forEach(a => areas.push(a));
   areas.forEach(a => {
     a.groups = new Set(a.people.map(p => p.group).filter(Boolean)).size;
     a.head = (a.people.find(p => /地區/.test(p.role) && /長/.test(p.role) && !/副/.test(p.role)) || {}).name || '';
@@ -125,6 +130,7 @@ const gate = () => !LIVE || live() ? '' : `<div class="card login" style="margin
 const needCare = p => !p.leader && (live() ? !p.month && !p.prev : p.last > 14);
 const careTag = p => live() ? `<span class="tag r" style="display:inline-block;margin-top:4px">兩個月沒出席</span>` : `<span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span>`;
 const hasT = (p, t) => (p.talent || '').includes(t);
+const aName = n => /幹部$/.test(n) ? n : n + '地區';
 const roleSelect = () => LIVE ? (live() ? `<div class="role"><span style="flex:1;font-size:14px">已登入・${esc(auth.me.email)}</span><button class="chip" id="signOut" style="font-size:14px;padding:0 12px">登出</button></div>` : gate()) : `<label class="role"><span style="flex:none;font-weight:700">示範身分</span><select id="rolePick" aria-label="切換示範身分">${roles.map(r => `<option value="${esc(r.id)}"${r === role ? ' selected' : ''}>${esc(r.label)}・${esc(r.name)}</option>`).join('')}</select></label>`;
 
 /* ---------- 日期 ---------- */
@@ -261,7 +267,7 @@ pages.encourage = () => {
    <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${cnt}</span><div style="font-size:13px">已關心</div></div>
    <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${all.length - cnt}</span><div style="font-size:13px">待關心</div></div></div>
   <div class="chips" style="padding:16px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
-  <div class="list" style="margin:14px 20px 0">${list.map(p => { const k = p.name + p.area, d = !!done[k]; return `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.area)}地區・${esc(p.group)}${p.talent ? '・' + esc(p.talent) : ''}</small>${careTag(p)}</div><button class="chip ${d ? 'on' : ''}" data-care="${esc(k)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>${telOf(p)}</div>`; }).join('') || '<p style="padding:16px;margin:0">這裡沒有人，太棒了！</p>'}</div>
+  <div class="list" style="margin:14px 20px 0">${list.map(p => { const k = p.name + p.area, d = !!done[k]; return `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}${p.talent ? '・' + esc(p.talent) : ''}</small>${careTag(p)}</div><button class="chip ${d ? 'on' : ''}" data-care="${esc(k)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>${telOf(p)}</div>`; }).join('') || '<p style="padding:16px;margin:0">這裡沒有人，太棒了！</p>'}</div>
   <p class="note">${live() ? '列出這個月和上個月都沒有出席紀錄的部員（依試算表「出席」分頁）。名單只有登入的幹部看得到自己的範圍。' : '名字和電話是示範資料。正式版會依學會會員系統匯出的名單和出席紀錄，自動列出兩週以上沒來的人，只有你和上一層幹部看得到。'}</p>`;
 };
 
@@ -277,7 +283,7 @@ pages.roster = () => {
   <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別或人才單位" value="${esc(st.q)}" aria-label="搜尋名單"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
   <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>登記活動出席</span><span style="color:var(--y);font-size:13px">選活動・點名字・送出 →</span></a>
-  <div class="areas" style="margin:14px 20px 0;display:flex;flex-direction:column;gap:12px">${ar.map((a, i) => { const ps = a.people.filter(fil); const att = store.get('att', {}); return `<details class="ar card" style="padding:0;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}" ${ar.length === 1 || st.q || st.f !== '全部' ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(a.name)}地區</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
+  <div class="areas" style="margin:14px 20px 0;display:flex;flex-direction:column;gap:12px">${ar.map((a, i) => { const ps = a.people.filter(fil); const att = store.get('att', {}); return `<details class="ar card" style="padding:0;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}" ${ar.length === 1 || st.q || st.f !== '全部' ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${a.staff ? (a.staff === 1 ? '台中中區' : a.staff === 2 ? esc(a.hq) : esc(a.hq ? a.hq + '・' : '') + esc(a.br) + '支部') + '・不屬於單一地區的幹部' : `${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組`}</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
     ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small></div>${!p.leader ? `<span class="tag ${p.month + (att[p.name + a.name] || 0) ? 'b' : 'y'}">本月 ${p.month + (att[p.name + a.name] || 0)} 次</span>` : ''}${telOf(p, a.name)}</div>`).join('')}</details>`; }).join('')}</div>
   <p class="note">${live() ? '名單來自試算表「名單」分頁，只有登入的幹部看得到自己範圍的人。' : '幹部姓名來自組織圖；部員姓名、年齡、電話和出席次數目前是示範資料，接上學會會員系統匯出的名單後會換成真的。'}</p>`;
 };
@@ -313,7 +319,7 @@ pages.students = () => {
    <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !p.month).length}</span><div style="font-size:13px">待鼓勵</div></div></div>
   <section class="sec"><div class="sechead"><h2>活動提醒</h2></div><div class="card" style="color:var(--mute);font-size:14px">${st.t}的活動加進 Google 日曆後，標題寫上「${st.t}」，這裡就會自動列出來。</div></section>
   <section class="sec"><div class="sechead"><h2>2027 年度企畫</h2></div><div class="card" style="border:1.5px dashed #D0D5DD;box-shadow:none;background:transparent"><b>整年企畫內容待補上</b><p style="margin:4px 0 0;font-size:14px;color:var(--mute)">收到明年度企畫書後，這裡會列出${st.t}每個月的主題和重點活動。</p></div></section>
-  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.area)}地區・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
+  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
 };
 
 pages.sokaban = () => {
@@ -325,7 +331,7 @@ pages.sokaban = () => {
   ${st.t === 0 ? `<div class="card" style="margin:16px 20px 0;background:var(--y)"><div style="font-size:13px;font-weight:700">我的下一次執勤</div><div style="font-size:24px;font-weight:900">${duty[0] ? md(duty[0].d) + '（' + WK[duty[0].d.getDay()] + '）' + duty[0].s : '待排'}</div><div style="font-size:14px">${esc(duty[0]?.t || '')}・集合時間提前 30 分鐘</div></div>
   <section class="sec"><div class="sechead"><h2>近期執勤表</h2><span class="sample">示範：活動取自日曆，人員待執勤表</span></div>
   ${duty.map((e, i) => `<div class="card" style="margin-bottom:12px;border-left:6px solid ${[B, '#FFC20E', R][i]}"><b>${esc(e.t)}</b><div style="font-size:13px;color:var(--mute)">${md(e.d)}（${WK[e.d.getDay()]}）${esc(e.s)}・${esc(e.p)}</div><div class="kv" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px"><div>負責人<b>待排</b></div><div>內場<b>— 人</b></div><div>外場<b>— 人</b></div></div></div>`).join('')}</section>`
-  : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(p.area)}地區・${esc(p.group)}</small></div>${telOf(p)}</div>`).join('')}</div></section>`}
+  : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(aName(p.area))}・${esc(p.group)}</small></div>${telOf(p)}</div>`).join('')}</div></section>`}
   <p class="note">創價班執勤表給我試算表連結後，這裡會自動帶出每一場的負責人和內外場人員。</p>`;
 };
 
