@@ -389,6 +389,14 @@ function dutySafe_() {
  * 行事曆名稱可在「設定」分頁 A 欄「行事曆名稱」改。
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
+/** 集合時間：活動開始前 30 分鐘；總會提前 1 小時 30 分 */
+function gatherOf_(time, ev) {
+  const m = String(time || '').match(/^\s*(\d{1,2})[:：](\d{2})/);
+  if (!m) return '';
+  let t = Number(m[1]) * 60 + Number(m[2]) - (/總會/.test(String(ev || '')) ? 90 : 30);
+  if (t < 0) t = 0;
+  return ('0' + Math.floor(t / 60)).slice(-2) + ':' + ('0' + t % 60).slice(-2);
+}
 function syncDutyCal_(force) {
   const cache = CacheService.getScriptCache();
   if (!force && cache.get('duty_cal_sync')) return -1;
@@ -420,7 +428,8 @@ function syncDutyCal_(force) {
       ev = safe_(ev, 80); place = safe_(place, 60);
       if (!ev || have[d + '|' + ev]) return;
       have[d + '|' + ev] = 1;
-      rows.push([d, e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm'), ev, place, '', '', '', '', '', '', '自動（行事曆）']);
+      const tm = e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm');
+      rows.push([d, tm, ev, place, gatherOf_(tm, ev), '', '', '', '', '', '自動（行事曆）']);
     });
     const old = Utilities.formatDate(new Date(Date.now() - 62 * 864e5), TZ, 'yyyy-MM-dd');
     Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
@@ -454,7 +463,7 @@ function dutySave_(req, me) {
     }
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
-    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
     return { ok: true, duty: dutyList_() };
