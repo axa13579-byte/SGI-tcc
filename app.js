@@ -201,10 +201,19 @@ pages.home = () => {
   ${roleSelect()}
   ${upcoming ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${upcoming.d.getMonth() + 1} 月・週${WK[upcoming.d.getDay()]}</span><span class="num">${upcoming.d.getDate()}</span><span>${(() => { const n = Math.round((upcoming.d - today) / 864e5); return n === 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">NEXT・下一場</span><b style="font-size:17px;line-height:1.35">${esc(upcoming.t)}</b><span style="font-size:13px;color:var(--mute)">${esc(upcoming.s)} 開始・${esc(upcoming.p)}</span></div></a>` : ''}
-  <div class="duo">
-    <a href="#encourage" style="background:var(--r)"><span style="font-size:13px;font-weight:700">鼓勵對象</span><span class="num">${follow}</span><span style="font-size:13px">${live() ? '兩個月沒出席' : '兩週以上沒聯絡'} →</span></a>
-    <a href="#fire" style="background:var(--ink)"><span style="font-size:13px;font-weight:700;color:var(--y)">今日指導</span><b style="font-size:22px;line-height:1.3">抽一張<br>給自己</b><span style="font-size:13px;color:var(--y)">翻卡 →</span></a>
-  </div>
+  ${(() => { const list = ppl.filter(needCare), done = store.get('cared', {}), cared = list.filter(p => done[p.name + p.area]).length, next = list.filter(p => !done[p.name + p.area]).slice(0, 3); return `<div class="duo">
+    <a class="tcare" href="#encourage"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
+     <span class="tk">ENCOURAGE<b>鼓勵對象</b></span>
+     <span class="tc-n"><span class="num">${list.length - cared}</span><small>位待關心</small></span>
+     <span class="tc-bar" aria-label="已關心 ${cared} / ${list.length}"><i style="width:${list.length ? Math.round(cared * 100 / list.length) : 0}%"></i></span>
+     <span class="tc-who">${next.length ? '今天先打給：' + next.map(p => esc(p.name)).join('、') : '全部都關心過了，太棒了！'}</span>
+     <span class="go"><span class="wide">${live() ? '兩個月沒出席' : '兩週以上沒聯絡'}・</span>去關心 →</span></a>
+    <a class="tfire" href="#fire"><span class="tf-cards" aria-hidden="true"><i></i><i></i><i></i></span>
+     <span class="tk">DAILY SPARK<b>今日指導</b></span>
+     <b>翻開今天的<br>火種</b>
+     <span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span>
+     <span class="go">抽一張給自己 →</span></a>
+  </div>`; })()}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
     ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
   </div></section>
