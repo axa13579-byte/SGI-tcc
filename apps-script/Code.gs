@@ -369,7 +369,63 @@ function readDuty_() {
     return o;
   }).filter(o => o.d && o.ev && o.d >= from && !/^（範例）/.test(o.ev)).sort((a, b) => (a.d + a.time).localeCompare(b.d + b.time)).slice(0, 60);
 }
-function dutySafe_() { try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function dutyList_() { try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function dutySafe_() {
+  try { syncDutyCal_(false); } catch (e) { console.warn('行事曆同步失敗：' + e); }
+  try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; }
+}
+
+/**
+ * 每月活動自動進「創價班」分頁：讀「台中中區男子部課表」行事曆（這個月＋下個月），
+ * 還沒有的活動自動加一列（日期、時間、活動、地點），負責人再填執勤人員。
+ * 一小時最多同步一次；在表上刪掉的活動不會再被加回來。
+ * 行事曆名稱可在「設定」分頁 A 欄「行事曆名稱」改。
+ */
+const DUTY_CAL_NAME = '台中中區男子部課表';
+function syncDutyCal_(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('duty_cal_sync')) return -1;
+  const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
+  const cal = CalendarApp.getCalendarsByName(name)[0];
+  if (!cal) throw new Error('找不到行事曆「' + name + '」');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return -1;
+  try {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const end = new Date(now.getFullYear(), now.getMonth() + 2, 1);
+    const props = PropertiesService.getScriptProperties();
+    let seen = {};
+    try { seen = JSON.parse(props.getProperty('duty_cal_seen') || '{}'); } catch (e) { seen = {}; }
+    const sh = dutySheet_();
+    const have = {};
+    if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => { have[dutyDate_(r[0]) + '|' + String(r[2]).trim()] = 1; });
+    const rows = [];
+    cal.getEvents(start, end).forEach(e => {
+      const st = e.getStartTime(), d = Utilities.formatDate(st, TZ, 'yyyy-MM-dd');
+      const key = e.getId() + '@' + d;
+      if (seen[key]) return;
+      seen[key] = d;
+      const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      let ev = lines[0] || '', place = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
+      const us = ev.indexOf('_');
+      if (us > 0) { if (!place) place = ev.slice(us + 1).trim(); ev = ev.slice(0, us).trim(); }
+      ev = safe_(ev, 80); place = safe_(place, 60);
+      if (!ev || have[d + '|' + ev]) return;
+      have[d + '|' + ev] = 1;
+      rows.push([d, e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm'), ev, place, '', '', '', '', '', '自動（行事曆）']);
+    });
+    if (rows.length) {
+      rows.sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]));
+      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    }
+    const old = Utilities.formatDate(new Date(Date.now() - 90 * 864e5), TZ, 'yyyy-MM-dd');
+    Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
+    props.setProperty('duty_cal_seen', JSON.stringify(seen));
+    cache.put('duty_cal_sync', '1', 3600);
+    return rows.length;
+  } finally { lock.releaseLock(); }
+}
 
 /** 網站新增或修改一場：全區的人都可以；負責人可以改自己那一場 */
 function dutySave_(req, me) {
@@ -381,20 +437,20 @@ function dutySave_(req, me) {
     const row = Number(req.row) || 0;
     let cur = null;
     if (row >= 2 && row <= sh.getLastRow()) cur = sh.getRange(row, 1, 1, DUTY_HEAD.length).getDisplayValues()[0];
-    if (row && (!cur || dutyDate_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutySafe_() };
+    if (row && (!cur || dutyDate_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutyList_() };
     const isLead = cur && me.listedName && String(cur[5]).trim() === me.listedName;
     if (me.scope !== '全區' && !isLead) return { ok: false, error: 'no_permission' };
     if (req.del) {
       if (!cur || me.scope !== '全區') return { ok: false, error: 'no_permission' };
       sh.deleteRow(row);
-      return { ok: true, duty: dutySafe_() };
+      return { ok: true, duty: dutyList_() };
     }
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
     const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20), safe_(f.lead, 40), safe_(f.inner, 300), safe_(f.outer, 300), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
-    return { ok: true, duty: dutySafe_() };
+    return { ok: true, duty: dutyList_() };
   } finally { lock.releaseLock(); }
 }
 
@@ -487,5 +543,6 @@ function authorize() {
   Logger.log('座談會：' + r.tabs.map(t => t.hq + t.month).join('、') + '，共 ' + r.list.length + ' 場');
   if (!sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().some(x => String(x[0]).trim() === '創價班試算表')) sh.appendRow(['創價班試算表', '']);
   const d = dutySheet_();
+  try { Logger.log('行事曆同步：新增 ' + syncDutyCal_(true) + ' 場活動'); } catch (e) { Logger.log('行事曆同步失敗：' + e); }
   Logger.log('創價班執勤表：' + d.getParent().getName() + ' 的「創價班」分頁，近期 ' + readDuty_().length + ' 場');
 }
