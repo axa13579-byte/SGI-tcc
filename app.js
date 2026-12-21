@@ -534,6 +534,11 @@ async function refreshRecs(force) {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'recs' }) });
     const j = await r.json();
     if (!j.ok || !Array.isArray(j.recs) || attQ.items.length) return;
+    if (j.me && auth.me && j.me.name && j.me.name !== auth.me.name) {
+      auth.me.name = role.name = j.me.name;
+      try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.me.name = j.me.name; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
+      if (JSON.stringify(j.recs) === JSON.stringify(auth.recs)) return rerender();
+    }
     if (JSON.stringify(j.recs) === JSON.stringify(auth.recs)) return;
     auth.recs = j.recs;
     try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.recs = j.recs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
