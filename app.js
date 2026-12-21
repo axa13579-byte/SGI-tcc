@@ -525,6 +525,23 @@ function setAtt(ev, items) {
   } else store.set('recs', apply(store.get('recs', [])));
   rerender();
 }
+/* 別人打的勾：切換頁面時（最多每 30 秒一次）向試算表拿最新的出席紀錄 */
+let recsAt = 0;
+async function refreshRecs(force) {
+  if (!fromServer() || !auth.tok || attQ.items.length || (!force && Date.now() - recsAt < 30e3)) return;
+  recsAt = Date.now();
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'recs' }) });
+    const j = await r.json();
+    if (!j.ok || !Array.isArray(j.recs) || attQ.items.length) return;
+    if (JSON.stringify(j.recs) === JSON.stringify(auth.recs)) return;
+    auth.recs = j.recs;
+    try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.recs = j.recs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
+    rerender();
+  } catch (e) {}
+}
+addEventListener('hashchange', () => refreshRecs());
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshRecs(); });
 async function flushAtt() {
   clearTimeout(attQ.h);
   const ev = attQ.ev, items = attQ.items.splice(0);
