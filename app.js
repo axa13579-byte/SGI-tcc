@@ -443,21 +443,21 @@ pages.sokaban = () => {
   const isAdmin = live() && auth.me && auth.me.scope === '全區';
   const me = live() && auth.me ? auth.me.name : '';
   const names = s => String(s || '').split(/[、,，\s]+/).filter(Boolean);
-  const list = liveDuty ? auth.duty.list.map(x => Object.assign({}, x, { date: parseD(x.d) })) : events.filter(e => e.d >= today).slice(0, 3).map(e => ({ date: e.d, d: '', time: e.s, ev: e.t, place: e.p, gather: '', lead: '', inner: '', outer: '', note: '' }));
-  const mine = me ? list.find(x => [x.lead, ...names(x.inner), ...names(x.outer)].includes(me)) : null;
+  const list = liveDuty ? auth.duty.list.map(x => Object.assign({}, x, { date: parseD(x.d) })) : events.filter(e => e.d >= today).slice(0, 3).map(e => ({ date: e.d, d: '', time: e.s, ev: e.t, place: e.p, gather: '', lead: '', s1: '', s2: '', s3: '', note: '' }));
+  const crew = x => [x.s1, x.s2, x.s3].flatMap(names);
+  const mine = me ? list.find(x => [x.lead, ...crew(x)].includes(me)) : null;
   const next = mine || (liveDuty ? null : list[0]);
-  const myRole = x => !me ? '' : x.lead === me ? '負責人' : names(x.inner).includes(me) ? '內場' : names(x.outer).includes(me) ? '外場' : '';
+  const myRole = x => !me ? '' : x.lead === me ? '負責人' : crew(x).includes(me) ? '創價班' : '';
   const canEdit = x => isAdmin || (me && x.lead === me);
   const field = (k, label, v, type, ph) => `<label style="display:block;font-size:13px;font-weight:700;margin-top:10px">${label}<input name="${k}" type="${type || 'text'}" value="${esc(v || '')}" placeholder="${esc(ph || '')}" style="display:block;width:100%;min-height:44px;border-radius:12px;border:1.5px solid #E4E7EC;padding:0 12px;margin-top:4px;font:inherit"></label>`;
   const form = x => `<form class="card" id="dutyForm" data-row="${x.row || ''}" style="margin:12px 0;border:2px solid var(--b)"><b>${x.row ? '修改這一場' : '新增場次'}</b>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px">${field('d', '日期', x.d, 'date')}${field('time', '時間', x.time, 'text', '19:30')}</div>
     ${field('ev', '活動', x.ev, 'text', '例如：中區本部幹部會')}
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px">${field('place', '地點', x.place)}${field('gather', '集合時間', x.gather, 'text', '18:45')}</div>
-    ${field('lead', '負責人', x.lead)}${field('inner', '內場（用、分開）', x.inner)}${field('outer', '外場（用、分開）', x.outer)}${field('note', '備註', x.note)}
+    ${field('lead', '負責人', x.lead)}<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px">${field('s1', '創價班1', x.s1)}${field('s2', '創價班2', x.s2)}${field('s3', '創價班3', x.s3)}</div>${field('note', '備註', x.note)}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn red" type="submit" style="flex:1">儲存</button><button class="btn ghost" type="button" id="dutyCancel">取消</button>${x.row && isAdmin ? `<button class="btn ghost" type="button" id="dutyDel" style="color:var(--r)">刪除</button>` : ''}</div></form>`;
   const card = (x, i) => st.edit && st.edit.row === x.row && x.row ? form(x) : `<div class="card" style="margin-bottom:12px;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1"><b>${esc(x.ev)}</b>${myRole(x) ? ` <span class="tag y">我是${myRole(x)}</span>` : ''}<div style="font-size:13px;color:var(--mute)">${md(x.date)}（${WK[x.date.getDay()]}）${esc(x.time)}${x.place ? '・' + esc(x.place) : ''}${x.gather ? '・集合 ' + esc(x.gather) : ''}</div></div>${liveDuty && canEdit(x) ? `<button class="chip" data-dedit="${x.row}" style="font-size:14px;padding:0 12px">修改</button>` : ''}</div>
-    <div class="kv" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>內場<b>${names(x.inner).length ? names(x.inner).length + ' 人' : '— 人'}</b></div><div>外場<b>${names(x.outer).length ? names(x.outer).length + ' 人' : '— 人'}</b></div></div>
-    ${names(x.inner).length || names(x.outer).length ? `<div style="font-size:13px;margin-top:8px;line-height:1.7">${names(x.inner).length ? '內場：' + names(x.inner).map(esc).join('、') + '<br>' : ''}${names(x.outer).length ? '外場：' + names(x.outer).map(esc).join('、') : ''}</div>` : ''}
+    <div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>
     ${x.note ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">備註：${esc(x.note)}</div>` : ''}</div>`;
   return `<div class="dark" style="background:var(--ink);color:#fff;position:relative;overflow:hidden;padding-bottom:24px">${head('home', '人才單位')}<div class="ttl"><div class="eyebrow" style="color:var(--y)">SOKAHAN</div><h1 style="color:#fff">創價班</h1><p class="sub" style="color:#D0D5DD">守護會員，就是守護廣布的前線。</p></div></div>
   <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>

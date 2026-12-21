@@ -320,8 +320,8 @@ function isRed_(hex) {
  * 分頁「創價班」：一場活動一列，日期近的排上面。負責人直接在試算表填，或區級在網站上新增、修改。
  * 放在「設定」分頁「創價班試算表」那格的試算表裡；沒填就放在這份名單試算表。
  */
-const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '內場', '外場', '備註', '最後修改'];
-const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 'inner', 'outer', 'note'];
+const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '創價班1', '創價班2', '創價班3', '備註', '最後修改'];
+const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 's1', 's2', 's3', 'note'];
 
 function dutySheet_() {
   const id = sheetId_(setting_('創價班試算表'));
@@ -334,11 +334,18 @@ function dutySheet_() {
     sh.getRange('A:A').setNumberFormat('@');
     sh.getRange('B:B').setNumberFormat('@');
     sh.getRange('E:E').setNumberFormat('@');
-    sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 3, 220);
-    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '內場人員，用、分開', '外場人員，用、分開', '', '']]).setFontColor('#98A2B3');
+    sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 4, 140);
+    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '']]).setFontColor('#98A2B3');
   }
-  const h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
-  if (DUTY_HEAD.slice(0, 9).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
+  let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  if (h[6] === '內場' && h[7] === '外場') {
+    // 舊版欄位（內場、外場）換成 創價班1、2、3
+    sh.insertColumnAfter(8);
+    sh.getRange(1, 7, 1, 3).setValues([['創價班1', '創價班2', '創價班3']]);
+    if (sh.getLastRow() >= 2 && /^（範例）/.test(String(sh.getRange(2, 3).getDisplayValue()))) sh.getRange(2, 7, 1, 3).setValues([['班員姓名', '班員姓名', '班員姓名']]);
+    h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  }
+  if (DUTY_HEAD.slice(0, 10).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
 }
 
@@ -403,7 +410,7 @@ function syncDutyCal_(force) {
     const rows = [];
     cal.getEvents(start, end).forEach(e => {
       const st = e.getStartTime(), d = Utilities.formatDate(st, TZ, 'yyyy-MM-dd');
-      const key = e.getId() + '@' + d;
+      const key = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, e.getId())).slice(0, 10) + d.slice(5).replace('-', '');
       if (seen[key]) return;
       seen[key] = d;
       const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
@@ -413,15 +420,15 @@ function syncDutyCal_(force) {
       ev = safe_(ev, 80); place = safe_(place, 60);
       if (!ev || have[d + '|' + ev]) return;
       have[d + '|' + ev] = 1;
-      rows.push([d, e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm'), ev, place, '', '', '', '', '', '自動（行事曆）']);
+      rows.push([d, e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm'), ev, place, '', '', '', '', '', '', '自動（行事曆）']);
     });
+    const old = Utilities.formatDate(new Date(Date.now() - 62 * 864e5), TZ, 'yyyy-MM-dd');
+    Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
+    props.setProperty('duty_cal_seen', JSON.stringify(seen)); // 先記下來再寫表，記錄失敗就不會寫入
     if (rows.length) {
       rows.sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]));
       sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
     }
-    const old = Utilities.formatDate(new Date(Date.now() - 90 * 864e5), TZ, 'yyyy-MM-dd');
-    Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
-    props.setProperty('duty_cal_seen', JSON.stringify(seen));
     cache.put('duty_cal_sync', '1', 3600);
     return rows.length;
   } finally { lock.releaseLock(); }
@@ -447,7 +454,7 @@ function dutySave_(req, me) {
     }
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
-    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20), safe_(f.lead, 40), safe_(f.inner, 300), safe_(f.outer, 300), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
     return { ok: true, duty: dutyList_() };
