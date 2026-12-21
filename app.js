@@ -1,0 +1,371 @@
+{
+const D = window.DATA;
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('zq_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('zq_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const toast = t => { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 2200); };
+const B = '#1F4AA8', Y = '#8A6500', R = '#D7263D';
+const WK = ['日','一','二','三','四','五','六'];
+const STRIPES = '<svg class="stripes" aria-hidden="true" viewBox="0 0 200 130"><path d="M40 -10 L210 90 L210 120 L10 -10Z" fill="#1F4AA8"/><path d="M100 -10 L210 55 L210 75 L72 -10Z" fill="#FFC20E"/><path d="M150 -10 L210 25 L210 40 L128 -10Z" fill="#D7263D"/></svg>';
+const PHONE = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
+
+$('#stripTheme').textContent = D.settings.theme;
+$('#stripSlogan').textContent = D.settings.slogan;
+
+/* ---------- 組織與身分 ---------- */
+const areas = [];
+D.org.hq.forEach(h => h.branches.forEach(b => b.areas.forEach(([n, head, vice]) => areas.push({ hq: h.name, br: b.name, name: n, head, vice }))));
+const hash = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+const SAMPLE_NAMES = ['王','李','張','劉','陳','楊','黃','吳','林','周','許','鄭','謝','郭','洪','曾'];
+const SAMPLE_GIVEN = ['志明','冠廷','承恩','柏翰','宇軒','家豪','俊宏','建宏','彥廷','子翔','昱辰','品睿','睿哲','文傑','信宏','哲瑋'];
+const TALENT = ['', '', '', '創價班', '', '大學部', '', '高中部', '', '研究生部', '', '國中部'];
+areas.forEach(a => {
+  const h = hash(a.name);
+  a.groups = 2 + h % 3;
+  const people = [];
+  if (a.head) people.push({ name: a.head, role: '地區男子部長', leader: 1 });
+  a.vice.forEach(v => people.push({ name: v, role: '地區副男子部長', leader: 1 }));
+  const n = 10 + h % 15;
+  for (let i = 0; i < n; i++) {
+    const k = (h >> (i % 20)) + i * 7;
+    const t = TALENT[(k + i) % TALENT.length];
+    people.push({ name: SAMPLE_NAMES[k % 16] + SAMPLE_GIVEN[(k * 3 + i) % 16], role: '部員', group: '第' + (1 + i % a.groups) + '組', talent: t, age: t === '高中部' ? 16 + i % 3 : t === '國中部' ? 13 + i % 3 : t === '大學部' ? 19 + i % 4 : 24 + (k % 30), month: (k + i) % 4, last: 3 + (k % 25), sample: 1 });
+  }
+  a.people = people;
+});
+const LV = ['區', '本部', '支部', '地區'];
+const roles = [{ id: 'all', lvl: 0, label: '區男子部長', name: '周昱辰', scope: () => true, title: '台中中區' },
+  { id: 'all-p', lvl: 0, label: '區男子部企劃長', name: '黃冠宇', scope: () => true, title: '台中中區' },
+  { id: 'all-v', lvl: 0, label: '區副男子部長', name: '吳柏翰', scope: () => true, title: '台中中區' }];
+const DEP = { '中清本部': [['總合長', '鄭宇軒'], ['副男子部長', '郭明哲']], '中興本部': [['副總合長', '曾睿哲'], ['副男子部長', '賴俊宏']], '同榮': [['副男子部長', '李志明']] };
+D.org.hq.forEach(h => {
+  const hs = a => a.hq === h.name;
+  roles.push({ id: h.name, lvl: 1, label: h.name + '男子部長', name: h.head, scope: hs, title: h.name });
+  (DEP[h.name] || []).forEach(([t, n], i) => roles.push({ id: h.name + i, lvl: 1, label: h.name + t, name: n, scope: hs, title: h.name }));
+  h.branches.forEach(b => {
+    const bs = a => a.br === b.name;
+    roles.push({ id: b.name, lvl: 2, label: b.name + '支部男子部長', name: b.head, scope: bs, title: h.name + '・' + b.name + '支部' });
+    (DEP[b.name] || []).forEach(([t, n], i) => roles.push({ id: b.name + i, lvl: 2, label: b.name + '支部' + t, name: n, scope: bs, title: h.name + '・' + b.name + '支部' }));
+    b.areas.forEach(([n, head, vice]) => {
+      roles.push({ id: 'a' + n, lvl: 3, label: n + '地區男子部長', name: head || '（空缺）', scope: a => a.name === n, title: b.name + '支部・' + n + '地區', area: n });
+      if (vice[0]) roles.push({ id: 'a' + n + 'v', lvl: 3, label: n + '地區副男子部長', name: vice[0], scope: a => a.name === n, title: b.name + '支部・' + n + '地區', area: n });
+    });
+  });
+});
+let role = roles.find(r => r.id === store.get('role', 'all')) || roles[0];
+const myAreas = () => areas.filter(role.scope);
+const myPeople = () => myAreas().flatMap(a => a.people.map(p => Object.assign({ area: a.name, br: a.br, hq: a.hq }, p)));
+const roleSelect = () => `<label class="role"><span style="flex:none;font-weight:700">示範身分</span><select id="rolePick" aria-label="切換示範身分">${roles.map(r => `<option value="${esc(r.id)}"${r === role ? ' selected' : ''}>${esc(r.label)}・${esc(r.name)}</option>`).join('')}</select></label>`;
+
+/* ---------- 日期 ---------- */
+const today = (() => { try { const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date()).split('-').map(Number); return new Date(y, m - 1, d); } catch (e) { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); } })();
+const parseD = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const md = d => (d.getMonth() + 1) + '/' + d.getDate();
+const monday = d => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const wk0 = monday(today);
+const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const evHq = t => t.startsWith('中清本部') ? '中清本部' : t.startsWith('中興本部') ? '中興本部' : '全區';
+const evColor = h => h === '中清本部' ? B : h === '中興本部' ? R : Y;
+const events = D.events.map(([d, s, e, t, p]) => ({ d: parseD(d), s, e, t, p, hq: evHq(t) }));
+const inScopeEv = ev => ev.hq === '全區' || role.lvl === 0 || myAreas().some(a => a.hq === ev.hq);
+
+/* ---------- 座談會 ---------- */
+const MEET_START = new Date(2027, 0, 17);
+const meetings = D.meetings.map(x => {
+  const wd = WK.indexOf(x[3]);
+  return { br: x[0], area: x[1], grp: x[2], wd, time: x[4], host: x[5], addr: x[6], tel: x[7], guide: x[8], gosho: x[9], guideT: x[10], goshoT: x[11], youth: D.youth.includes(x[2]), date: wd >= 0 ? addD(MEET_START, wd) : null };
+});
+
+/* ---------- 共用 ---------- */
+const head = (back, crumb) => `${STRIPES}<div class="top"><a class="back" href="#${back}" aria-label="返回"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></a><span>${esc(crumb)}</span></div>`;
+const title = (eb, a, em, b, sub) => `<div class="ttl"><div class="eyebrow">${eb}</div><h1>${a}<em>${em}</em>${b || ''}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>`;
+const tel = (n, label) => `<a class="call" href="tel:${esc(String(n).replace(/[^0-9+]/g, ''))}" aria-label="${esc(label || '撥打電話')} ${esc(n)}">${PHONE}</a>`;
+const fakeTel = p => '09' + String(hash(p.name + p.area) % 100000000).padStart(8, '0').replace(/(\d{2})(\d{3})(\d{3})/, '$1-$2-$3');
+
+/* ---------- 頁面 ---------- */
+const pages = {};
+
+pages.home = () => {
+  const ppl = myPeople();
+  const upcoming = events.filter(e => e.d >= today && inScopeEv(e))[0];
+  const follow = ppl.filter(p => !p.leader && p.last > 14).length;
+  const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
+  const tiles = [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
+  const youthWeek = meetings.filter(m => m.youth && m.date).length;
+  return `
+  <div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>
+  <a class="fire" href="#fire"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#FFC20E" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/></svg>抽火種</a></div>
+  <section class="hero" aria-label="年度主題">
+    <div class="t"><small>${esc(D.settings.year)}・ROAD TO 100</small><div>${esc(D.settings.theme).replace(' ', '<br>')}</div></div>
+    <div class="bt"><p>${esc(role.name)}，早安・${esc(role.title)}</p><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
+  </section>
+  ${roleSelect()}
+  ${upcoming ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${upcoming.d.getMonth() + 1} 月・週${WK[upcoming.d.getDay()]}</span><span class="num">${upcoming.d.getDate()}</span><span>${(() => { const n = Math.round((upcoming.d - today) / 864e5); return n === 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">NEXT・下一場</span><b style="font-size:17px;line-height:1.35">${esc(upcoming.t)}</b><span style="font-size:13px;color:var(--mute)">${esc(upcoming.s)} 開始・${esc(upcoming.p)}</span></div></a>` : ''}
+  <div class="duo">
+    <a href="#encourage" style="background:var(--r)"><span style="font-size:13px;font-weight:700">鼓勵對象</span><span class="num">${follow}</span><span style="font-size:13px">兩週以上沒聯絡 →</span></a>
+    <a href="#fire" style="background:var(--ink)"><span style="font-size:13px;font-weight:700;color:var(--y)">今日指導</span><b style="font-size:22px;line-height:1.3">抽一張<br>給自己</b><span style="font-size:13px;color:var(--y)">翻卡 →</span></a>
+  </div>
+  <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
+    ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
+  </div></section>
+  <section class="sec"><div class="sechead"><h2>座談會週</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>
+    <a class="banner" href="#meetings" style="margin:0;width:100%"><span class="tag y">青年主打</span>1/17 那週有 ${youthWeek} 場青年主打，一起去衝！</a></section>
+  <section class="sec"><div class="sechead"><h2>廣布目標・${esc(role.title.split('・').pop())}</h2><span class="sample">示範數字</span></div>
+    <div class="card" style="display:flex;flex-direction:column;gap:14px">
+    ${goals.map(([n, a, g, c]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700"><span>${n}</span><span><span class="num" style="font-size:20px;color:${c}">${a}</span> / ${g}</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.round(a / g * 100)}%;background:${c === Y ? '#FFC20E' : c}"></i></div></div>`).join('')}
+    <div style="background:#FDE7EA;border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:700"><span>今年新簽卡</span><span><span class="num" style="font-size:22px;color:var(--r)">${2 * Math.max(1, Math.ceil(myAreas().length / 3))}</span> 人</span></div>
+    </div></section>`;
+};
+
+pages.calendar = () => {
+  const w = store.get('calW', 0);
+  const ranges = [0, 1].map(i => { const s = addD(wk0, i * 7), e = addD(s, 6); return { s, e, list: events.filter(x => x.d >= s && x.d <= e && inScopeEv(x)) }; });
+  const cur = ranges[w];
+  const calId = '34jkdej34f62eais296pgg2fuc@group.calendar.google.com';
+  return `${head('home', '來自「台中中區男子部課表」Google 日曆')}
+  ${title('THIS WEEK &amp; NEXT', '活動', '提醒', '', '只看這週和下週，日曆一改，這裡就跟著變。')}
+  <div class="tabs" role="tablist" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ranges.map((r, i) => `<button role="tab" aria-selected="${i === w}" class="${i === w ? 'on' : ''}" data-calw="${i}">${i ? '下週' : '這週'}<small>${md(r.s)}–${md(r.e)}・${r.list.length} 個活動</small></button>`).join('')}</div>
+  <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}</span><b>${esc(e.t)}</b><span>${esc(e.s)}–${esc(e.e)}・${esc(e.p)}</span></div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
+  <div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+    <a class="btn" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(calId)}">訂閱 Google 日曆</a>
+    <a class="btn ghost" href="https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calId)}&ctz=Asia%2FTaipei">看完整行事曆</a></div>
+  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。活動資料為 ${esc(D.calendarFetched)} 從日曆抓下的版本，正式版會即時抓。</p>`;
+};
+
+pages.meetings = () => {
+  const st = pages.meetings.st || (pages.meetings.st = { f: '全部', q: '', open: '' });
+  const scoped = meetings.filter(m => role.lvl === 0 || myAreas().some(a => a.name === m.area));
+  const base = scoped.length ? scoped : meetings;
+  const brs = [...new Set(base.map(m => m.br))];
+  const q = st.q.trim();
+  const rows = base.filter(m => (st.f === '全部' || (st.f === '青年主打場' ? m.youth : m.br === st.f)) && (!q || [m.grp, m.area, m.br, m.host].join(' ').includes(q)));
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => ({ i, list: rows.filter(m => m.wd === i).sort((a, b) => a.time.localeCompare(b.time)) })).filter(d => d.list.length);
+  const noTime = rows.filter(m => m.wd < 0);
+  const my = role.area ? meetings.find(m => m.area === role.area) : null;
+  const row = m => {
+    const o = st.open === m.grp;
+    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(m.grp)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
+    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + m.guideT : '待安排')}</b></div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + m.goshoT : '待安排')}</b></div></div>
+      <p style="margin:10px 0 4px;font-size:14px">屋主 <b>${esc(m.host || '—')}</b></p>
+      ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
+      ${m.tel ? `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(m.tel.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(m.tel)}</a></div>` : ''}</div>` : ''}</div>`;
+  };
+  return `${head('home', '中清本部・2027 年 1 月')}
+  ${title('ZADANKAI WEEK', '', '座談會', '週', `1/17（日）～1/23（六），共 ${meetings.length} 場`)}
+  ${my ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(my.area)}地區</span><div style="font-size:24px;font-weight:900">${esc(my.grp)}組 <span style="font-size:15px;font-weight:500">${my.date ? md(my.date) + '（' + WK[my.wd] + '）' : ''} ${esc(my.time)}</span></div><div style="font-size:14px;margin-top:6px">屋主 ${esc(my.host)}・${esc(my.addr)}</div></div>` : ''}
+  <button class="banner" data-f="青年主打場"><span class="tag y">青年主打</span>本週 ${meetings.filter(m => m.youth).length} 場，一起去衝！<span style="margin-left:auto;color:var(--y);font-size:14px">只看這些 →</span></button>
+  <div style="padding:14px 20px 0"><input class="search" id="mq" type="search" placeholder="搜尋組別、地區或屋主" value="${esc(st.q)}" aria-label="搜尋座談會"></div>
+  <div class="chips" style="padding:12px 20px 0">${['全部', '青年主打場', ...brs].map(c => `<button class="chip ${c === '青年主打場' ? 'hot' : ''} ${st.f === c ? 'on' : ''}" data-f="${esc(c)}">${c === '全部' || c === '青年主打場' ? c : esc(c) + '支部'}</button>`).join('')}</div>
+  <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(addD(MEET_START, d.i))}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
+  ${noTime.length ? `<section class="sec"><div class="sechead"><h2>時間未定</h2></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
+  ${rows.length ? '' : '<p class="note">找不到符合的場次。</p>'}
+  <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。指導幹部和御書講師填進試算表後，這裡會自動出現。</p>`;
+};
+
+pages.fire = () => {
+  const st = pages.fire.st || (pages.fire.st = { t: '全部', i: Math.floor(Math.random() * D.quotes.length) });
+  const deck = D.quotes.filter(q => st.t === '全部' || q.t === st.t);
+  const q = deck[st.i % deck.length];
+  return `${head('home', '今日指導')}
+  ${title('DAILY SPARK', '翻開今天的', '火種', '', '想著今天要突破的挑戰，抽一張給自己。')}
+  <div class="chips" style="padding:16px 20px 0">${['全部', '勇氣', '青春', '希望', '鼓勵'].map(t => `<button class="chip ${st.t === t ? 'on' : ''}" data-qt="${t}">${t}</button>`).join('')}</div>
+  <article class="qcard"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:var(--b)"><span>${esc(q.t)}・第 ${st.i % deck.length + 1} / ${deck.length} 張</span><span style="color:var(--r)">🔥</span></div>
+  <p>${esc(q.text)}</p><div style="border-top:1px solid #EEF0F4;padding-top:12px"><b>池田大作</b><div style="font-size:13px;color:var(--mute)">${esc(q.src)}</div></div></article>
+  <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><button class="btn red" id="draw">再抽一張</button><button class="btn ghost" id="copyq">複製這張</button></div>
+  <a class="btn ghost" style="margin:10px 20px 0;display:flex" href="https://www.daisakuikeda.org/cht/sub/quotations/index.html">看今天的池田大作每日箴言 ↗</a>
+  <p class="note">箴言摘自池田大作官方網站（daisakuikeda.org）。</p>`;
+};
+
+pages.encourage = () => {
+  const done = store.get('cared', {});
+  const st = pages.encourage.st || (pages.encourage.st = { f: '待關心' });
+  const all = myPeople().filter(p => !p.leader && p.last > 14).slice(0, 30);
+  const list = all.filter(p => st.f === '全部' || (st.f === '已關心') === !!done[p.name + p.area]);
+  const cnt = all.filter(p => done[p.name + p.area]).length;
+  return `${head('home', role.title)}
+  ${title('ENCOURAGE', '我的', '鼓勵對象', '', '一通電話、一句問候，就是最大的力量。')}
+  <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${all.length}</span><div style="font-size:13px">要關心</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${cnt}</span><div style="font-size:13px">已關心</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${all.length - cnt}</span><div style="font-size:13px">待關心</div></div></div>
+  <div class="chips" style="padding:16px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
+  <div class="list" style="margin:14px 20px 0">${list.map(p => { const k = p.name + p.area, d = !!done[k]; return `<div class="row"><div class="main"><b>${esc(p.name)} <span style="font-size:13px;font-weight:500;color:var(--soft)">${p.age} 歲</span></b><small>${esc(p.area)}地區・${esc(p.group)}${p.talent ? '・' + esc(p.talent) : ''}</small><span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span></div><button class="chip ${d ? 'on' : ''}" data-care="${esc(k)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>${tel(fakeTel(p), p.name)}</div>`; }).join('') || '<p style="padding:16px;margin:0">這裡沒有人，太棒了！</p>'}</div>
+  <p class="note">名字和電話是示範資料。正式版會依學會會員系統匯出的名單和出席紀錄，自動列出兩週以上沒來的人，只有你和上一層幹部看得到。</p>`;
+};
+
+pages.roster = () => {
+  const st = pages.roster.st || (pages.roster.st = { f: '全部', q: '' });
+  const ar = myAreas(), ppl = myPeople();
+  const fil = p => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && p.talent === '創價班') || (st.f === '學生部' && /部$/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && p.month === 0)) && (!st.q || (p.name + p.talent + p.group).includes(st.q));
+  return `${head('home', role.title)}
+  ${title('MY TEAM', '我的', '名單', '')}
+  <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><div style="font-size:14px">${esc(role.name)}・${esc(role.label)}</div><div style="display:flex;align-items:baseline;gap:8px"><span class="num big">${ppl.length}</span><span style="font-weight:700">位男子部在你的範圍</span></div>
+   <div class="stat3"><div><span class="num">${ar.length}</span>地區</div><div><span class="num">${ar.reduce((s, a) => s + a.groups, 0)}</span>組</div><div><span class="num">${ppl.filter(p => p.leader).length}</span>幹部</div></div></div>
+  ${roleSelect()}
+  <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別或人才單位" value="${esc(st.q)}" aria-label="搜尋名單"></div>
+  <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
+  <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>登記活動出席</span><span style="color:var(--y);font-size:13px">選活動・點名字・送出 →</span></a>
+  <div class="areas" style="margin:14px 20px 0;display:flex;flex-direction:column;gap:12px">${ar.map((a, i) => { const ps = a.people.filter(fil); const att = store.get('att', {}); return `<details class="ar card" style="padding:0;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}" ${ar.length === 1 || st.q || st.f !== '全部' ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(a.name)}地區</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
+    ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${p.age} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small></div>${!p.leader ? `<span class="tag ${p.month + (att[p.name + a.name] || 0) ? 'b' : 'y'}">本月 ${p.month + (att[p.name + a.name] || 0)} 次</span>` : ''}${tel(fakeTel(Object.assign({ area: a.name }, p)), p.name)}</div>`).join('')}</details>`; }).join('')}</div>
+  <p class="note">幹部姓名來自組織圖；部員姓名、年齡、電話和出席次數目前是示範資料，接上學會會員系統匯出的名單後會換成真的。</p>`;
+};
+
+pages.attend = () => {
+  const ar = myAreas();
+  const st = pages.attend.st || (pages.attend.st = { ev: 0, area: ar[0]?.name, tick: {} });
+  if (!ar.some(a => a.name === st.area)) st.area = ar[0]?.name;
+  const area = ar.find(a => a.name === st.area);
+  const evs = [...events.filter(e => inScopeEv(e)).map(e => ({ d: e.d, t: e.t, k: '日曆活動' })), ...meetings.filter(m => m.date && myAreas().some(a => a.name === m.area)).map(m => ({ d: m.date, t: m.grp + '組座談會', k: m.youth ? '座談會・青年主打' : '座談會' }))].sort((a, b) => a.d - b.d).slice(0, 8);
+  const att = store.get('att', {});
+  const ppl = area ? area.people : [];
+  const n = ppl.filter(p => st.tick[p.name]).length;
+  return `${head('roster', '我的名單・出席登記')}
+  ${title('CHECK-IN', '', '出席', '登記', '選活動、點名字、送出，就自動統計。有參加的活動都算。')}
+  <section class="sec"><div class="sechead"><h2>1. 選擇活動</h2></div><div class="list">${evs.map((e, i) => `<label class="opt"><input type="radio" name="ev" value="${i}" ${st.ev === i ? 'checked' : ''}><span class="num" style="font-size:18px;color:var(--b);width:50px">${md(e.d)}</span><span style="flex:1"><b style="display:block;font-size:15px">${esc(e.t)}</b><small style="color:var(--mute);font-size:13px">${esc(e.k)}</small></span></label>`).join('')}</div></section>
+  ${ar.length > 1 ? `<div style="padding:16px 20px 0"><label style="font-weight:700;font-size:14px" for="atArea">2. 選地區</label><select id="atArea" style="margin-top:6px">${ar.map(a => `<option ${a.name === st.area ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>` : ''}
+  <section class="sec"><div class="sechead"><h2>${ar.length > 1 ? 3 : 2}. 點選有出席的人</h2><button class="chip" id="tickAll" style="min-height:40px;font-size:14px">全部勾選</button></div>
+  <div class="list">${ppl.map(p => `<label class="chk"><input type="checkbox" data-tick="${esc(p.name)}" ${st.tick[p.name] ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${(p.month || 0) + (att[p.name + area.name] || 0)}</span> 次</span></label>`).join('')}</div></section>
+  <div class="sumbar"><div><div style="font-size:13px">${esc(evs[st.ev]?.t || '')}</div><span class="num">${n}</span> / ${ppl.length} 人出席</div><button class="btn red" id="sendAtt">送出</button></div>
+  <p class="note">試作版會把出席記在這台手機上，所以「本月次數」會馬上加上去。正式版送出後會寫進出席試算表，大家看到的統計都會一起更新。</p>`;
+};
+
+pages.students = () => {
+  const st = pages.students.st || (pages.students.st = { t: '大學部' });
+  const ps = myPeople().filter(p => p.talent === st.t);
+  return `${head('home', '人才單位')}
+  ${title('STUDENT DIVISION', '', '學生部', '基地', '學業和信心一起成長，大哥們陪你走。')}
+  <div class="tabs" style="grid-template-columns:repeat(4,minmax(0,1fr))">${['大學部', '研究生部', '高中部', '國中部'].map(t => `<button class="${st.t === t ? 'on' : ''}" data-st="${t}">${t}</button>`).join('')}</div>
+  <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+   <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px">${ps.length}</span><div style="font-size:13px">${st.t}人數</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${ps.filter(p => p.month).length}</span><div style="font-size:13px">本月有出席</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !p.month).length}</span><div style="font-size:13px">待鼓勵</div></div></div>
+  <section class="sec"><div class="sechead"><h2>活動提醒</h2></div><div class="card" style="color:var(--mute);font-size:14px">${st.t}的活動加進 Google 日曆後，標題寫上「${st.t}」，這裡就會自動列出來。</div></section>
+  <section class="sec"><div class="sechead"><h2>2027 年度企畫</h2></div><div class="card" style="border:1.5px dashed #D0D5DD;box-shadow:none;background:transparent"><b>整年企畫內容待補上</b><p style="margin:4px 0 0;font-size:14px;color:var(--mute)">收到明年度企畫書後，這裡會列出${st.t}每個月的主題和重點活動。</p></div></section>
+  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2><span class="sample">示範資料</span></div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} <span style="font-size:13px;font-weight:500;color:var(--soft)">${p.age} 歲</span></b><small>${esc(p.area)}地區・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${tel(fakeTel(p), p.name)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
+};
+
+pages.sokaban = () => {
+  const st = pages.sokaban.st || (pages.sokaban.st = { t: 0 });
+  const ps = myPeople().filter(p => p.talent === '創價班');
+  const duty = events.filter(e => e.d >= today).slice(0, 3);
+  return `<div class="dark" style="background:var(--ink);color:#fff;position:relative;overflow:hidden;padding-bottom:24px">${head('home', '人才單位')}<div class="ttl"><div class="eyebrow" style="color:var(--y)">SOKAHAN</div><h1 style="color:#fff">創價班</h1><p class="sub" style="color:#D0D5DD">守護會員，就是守護廣布的前線。</p></div></div>
+  <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
+  ${st.t === 0 ? `<div class="card" style="margin:16px 20px 0;background:var(--y)"><div style="font-size:13px;font-weight:700">我的下一次執勤</div><div style="font-size:24px;font-weight:900">${duty[0] ? md(duty[0].d) + '（' + WK[duty[0].d.getDay()] + '）' + duty[0].s : '待排'}</div><div style="font-size:14px">${esc(duty[0]?.t || '')}・集合時間提前 30 分鐘</div></div>
+  <section class="sec"><div class="sechead"><h2>近期執勤表</h2><span class="sample">示範：活動取自日曆，人員待執勤表</span></div>
+  ${duty.map((e, i) => `<div class="card" style="margin-bottom:12px;border-left:6px solid ${[B, '#FFC20E', R][i]}"><b>${esc(e.t)}</b><div style="font-size:13px;color:var(--mute)">${md(e.d)}（${WK[e.d.getDay()]}）${esc(e.s)}・${esc(e.p)}</div><div class="kv" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px"><div>負責人<b>待排</b></div><div>內場<b>— 人</b></div><div>外場<b>— 人</b></div></div></div>`).join('')}</section>`
+  : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2><span class="sample">示範資料</span></div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(p.area)}地區・${esc(p.group)}</small></div>${tel(fakeTel(p), p.name)}</div>`).join('')}</div></section>`}
+  <p class="note">創價班執勤表給我試算表連結後，這裡會自動帶出每一場的負責人和內外場人員。</p>`;
+};
+
+pages.org = () => `${head('home', '組織層級')}
+  ${title('ORGANIZATION', '組織', '層級', '', '區 → 2 本部 → 6 支部 → 21 地區')}
+  <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><b style="font-size:18px">${esc(D.org.name)}</b><div style="font-size:14px;color:#D0D5DD">${esc(D.org.head)}</div></div>
+  ${D.org.hq.map((h, i) => `<section class="sec org"><div class="sechead"><h2 style="color:${i ? R : B}">${esc(h.name)}</h2><span class="sample">本部長 ${esc(h.head)}</span></div><div style="display:flex;flex-direction:column;gap:10px">${h.branches.map(b => `<details class="card" style="padding:0;border-left:6px solid ${i ? R : B}"><summary style="padding:14px 16px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;min-height:52px"><span><b>${esc(b.name)}支部</b> <span style="font-size:13px;color:var(--mute)">支部長 ${esc(b.head)}</span></span><span style="font-size:13px;color:var(--mute)">${b.areas.length} 地區 +</span></summary>${b.areas.map(([n, hd, v]) => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(n)}地區</b><small>地區長 ${esc(hd || '空缺')}${v.length ? '・副 ' + v.map(esc).join('、') : ''}</small></div></div>`).join('')}</details>`).join('')}</div></section>`).join('')}
+  <p class="note">依 12/20 上傳的組織圖整理。組織有異動時，把新的組織圖傳給我就能更新。</p>`;
+
+const blobs = {};
+const LEVELS = { '區級以上': '只有區男子部長、企劃長、區副男子部長', '地區級以上': '區、本部、支部、地區的男子部長、總合長、副男子部長' };
+const lvOf = lv => lv === '區級' || lv === '區級以上' ? '區級以上' : '地區級以上';
+const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
+pages.files = () => {
+  const docs = store.get('docs', []);
+  const st = pages.files.st || (pages.files.st = { lv: '全部' });
+  const seen = docs.filter(d => canSee(d.lv) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
+  const months = [...new Set(seen.map(d => d.month))];
+  const admin = role.lvl === 0;
+  return `${head('home', '資料')}
+  ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
+  ${roleSelect()}
+  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+     <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
+     <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px"><option>全國區長會資料</option><option>男子部資料</option><option>其他</option></select></label></div>
+    <div style="margin-top:12px;font-size:14px;font-weight:700">給誰看</div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${i ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
+    <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
+    <div id="upList" style="font-size:14px;margin-top:8px"></div>
+    <button class="btn" type="submit" style="width:100%;margin-top:12px">上傳並通知大家</button></form></section>` : ''}
+  <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
+  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" data-del="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
+    : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
+  <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
+   ${[['座談會表（試算表）', '#files'], ['男子部雲端資料夾', '#files'], ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${u}" style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
+  <p class="note">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
+};
+
+/* ---------- 路由 ---------- */
+const navMap = { home: 'home', calendar: 'calendar', encourage: 'encourage', roster: 'roster', attend: 'roster', files: 'files' };
+function render() {
+  const r = (location.hash || '#home').slice(1);
+  const p = pages[r] ? r : 'home';
+  app.innerHTML = pages[p]();
+  document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  document.title = '台中中區男子部';
+}
+function rerender() { const y = scrollY; render(); scrollTo(0, y); }
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+
+app.addEventListener('click', e => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.calw) { store.set('calW', +d.calw); return rerender(); }
+  if (d.f) { pages.meetings.st.f = d.f; pages.meetings.st.open = ''; return rerender(); }
+  if (d.open !== undefined) { const s = pages.meetings.st; s.open = s.open === d.open ? '' : d.open; return rerender(); }
+  if (d.qt) { pages.fire.st.t = d.qt; pages.fire.st.i = 0; return rerender(); }
+  if (t.id === 'draw') { const s = pages.fire.st; const n = D.quotes.filter(q => s.t === '全部' || q.t === s.t).length; s.i = (s.i + 1 + Math.floor(Math.random() * Math.max(1, n - 1))) % n; return rerender(); }
+  if (t.id === 'copyq') { const s = pages.fire.st; const deck = D.quotes.filter(q => s.t === '全部' || q.t === s.t); const q = deck[s.i % deck.length]; navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
+  if (d.ef) { pages.encourage.st.f = d.ef; return rerender(); }
+  if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
+  if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
+  if (d.del) { store.set('docs', store.get('docs', []).filter(x => x.id !== d.del)); toast('已刪除'); return rerender(); }
+  if (d.rf) { pages.roster.st.f = d.rf; return rerender(); }
+  if (d.st) { pages.students.st.t = d.st; return rerender(); }
+  if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
+  if (t.id === 'tickAll') { const s = pages.attend.st; const a = areas.find(x => x.name === s.area); const all = a.people.every(p => s.tick[p.name]); a.people.forEach(p => s.tick[p.name] = !all); return rerender(); }
+  if (t.id === 'sendAtt') {
+    const s = pages.attend.st; const names = Object.keys(s.tick).filter(k => s.tick[k]);
+    if (!names.length) return toast('先勾選有出席的人');
+    const att = store.get('att', {}); names.forEach(n => att[n + s.area] = (att[n + s.area] || 0) + 1); store.set('att', att);
+    s.tick = {}; toast('已送出 ' + names.length + ' 人的出席'); return rerender();
+  }
+});
+app.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'rolePick') { role = roles.find(r => r.id === t.value) || roles[0]; store.set('role', role.id); ['meetings', 'attend'].forEach(k => delete pages[k].st); toast('現在用「' + role.label + '」的身分看'); return rerender(); }
+  if (t.id === 'upFile') return showPicked();
+  if (t.name === 'ev') { pages.attend.st.ev = +t.value; return rerender(); }
+  if (t.id === 'atArea') { pages.attend.st.area = t.value; pages.attend.st.tick = {}; return rerender(); }
+  if (t.dataset.tick) { pages.attend.st.tick[t.dataset.tick] = t.checked; return rerender(); }
+});
+app.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'mq' || t.id === 'rq') {
+    const st = t.id === 'mq' ? pages.meetings.st : pages.roster.st; st.q = t.value;
+    const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
+  }
+});
+let picked = [];
+function showPicked() { const f = document.getElementById('upFile'); picked = f ? [...f.files] : picked; const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); }
+app.addEventListener('dragover', e => { if (e.target.closest('#drop')) e.preventDefault(); });
+app.addEventListener('drop', e => { if (!e.target.closest('#drop')) return; e.preventDefault(); picked = [...e.dataTransfer.files]; const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); });
+app.addEventListener('submit', e => {
+  if (e.target.id !== 'upForm') return;
+  e.preventDefault();
+  if (!picked.length) return toast('先選要上傳的檔案');
+  const month = document.getElementById('upMonth').value || thisMonth();
+  const kind = document.getElementById('upKind').value;
+  const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';
+  const docs = store.get('docs', []);
+  picked.forEach(f => { const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); blobs[id] = URL.createObjectURL(f); docs.push({ id, name: f.name, size: f.size, month, kind, lv, at: Date.now() }); });
+  store.set('docs', docs); toast('已上傳 ' + picked.length + ' 個檔案到' + lv); picked = []; rerender();
+});
+render();
+}
