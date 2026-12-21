@@ -119,7 +119,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -210,6 +210,36 @@ function docDel_(ss, req, me) {
     }
   } finally { lock.releaseLock(); }
   return { ok: true, docs: readDocs_(ss, me, true) };
+}
+
+/* ---------- 廣布目標、今年新簽卡 ----------
+ * 從學會會員系統匯出的 地區目標.csv、簽卡名單.csv，用「檔案 → 匯入 → 插入新工作表」匯進這份試算表，
+ * 分頁名稱分別改成「地區目標」「簽卡名單」。每個人只看到自己範圍內的合計。
+ */
+const GOAL_ITEMS = ['個人資料卡', '御本尊', 'My創新', '實動會員數'];
+function goalsFor_(ss, me, inScope) {
+  try {
+    const num = v => Number(String(v || '').replace(/[^\d.-]/g, '')) || 0;
+    const rows = readTab_(ss, '地區目標');
+    let goals = null;
+    if (rows.length) {
+      const isTotal = r => /合計|總計/.test([r['本部'], r['支部'], r['地區']].join(''));
+      const total = rows.filter(isTotal), unit = rows.filter(r => !isTotal(r));
+      const use = me.scope === '全區' && total.length ? total : unit.filter(r => inScope({ hq: r['本部'], br: r['支部'], area: r['地區'] }));
+      goals = GOAL_ITEMS.map(n => {
+        const rs = use.filter(r => String(r['項目'] || '').replace(/\s/g, '').toLowerCase() === n.toLowerCase());
+        const sum = k => rs.reduce((a, r) => a + num(r[k]), 0);
+        return { n: n, a: sum('男子部達成'), g: sum('男子部目標'), a4: sum('四部達成'), g4: sum('四部目標') };
+      }).filter(x => x.g || x.a);
+    }
+    const signs = readTab_(ss, '簽卡名單');
+    let sign = null;
+    if (signs.length) {
+      const y = Utilities.formatDate(new Date(), TZ, 'yyyy');
+      sign = signs.filter(r => r['姓名'] && inScope({ hq: r['本部'], br: r['支部'], area: r['地區'] }) && (!r['建立日期'] || String(r['建立日期']).indexOf(y) >= 0)).length;
+    }
+    return { goals: goals, sign: sign };
+  } catch (e) { return { goals: null, sign: null }; }
 }
 
 /* ---------- 傳達重點 ----------
@@ -386,6 +416,18 @@ function setting_(key) {
   if (!sh || sh.getLastRow() < 1) return '';
   const row = sh.getRange(1, 1, sh.getLastRow(), 2).getDisplayValues().find(r => String(r[0]).trim() === key);
   return row ? String(row[1]).trim() : '';
+}
+// 網站顯示用的設定（年度主題、口號、雲端資料夾連結），在「設定」分頁改，登入後網站就換新
+const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', '']];
+function siteSettings_() {
+  const o = {};
+  try {
+    SITE_SETTINGS.forEach(([k, f]) => { const v = setting_(k); if (v) o[f] = f === 'drive' ? (/^https:\/\/(drive|docs)\.google\.com\//.test(v) ? v : '') : v.slice(0, 60); });
+    // 「設定」分頁還沒有這幾列就自動補上（第一次），之後直接在 B 欄改
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定');
+    if (sh) { const keys = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().map(x => String(x[0]).trim()); SITE_SETTINGS.forEach(([k, , d]) => { if (keys.indexOf(k) < 0) sh.appendRow([k, d]); }); }
+  } catch (e) {}
+  return o;
 }
 function sheetId_(urlOrId) {
   const m = String(urlOrId || '').match(/\/d\/([\w-]{20,})/) || String(urlOrId || '').match(/^([\w-]{20,})$/);
@@ -857,7 +899,10 @@ function authorize() {
   if (!setting_('座談會試算表')) { sh.appendRow(['座談會試算表', '']); Logger.log('請在「設定」分頁 B 欄貼上座談會試算表網址，再執行一次'); return; }
   const r = readMeetings_();
   Logger.log('座談會：' + r.tabs.map(t => t.hq + t.month).join('、') + '，共 ' + r.list.length + ' 場');
-  if (!sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().some(x => String(x[0]).trim() === '創價班試算表')) sh.appendRow(['創價班試算表', '']);
+  const keys = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().map(x => String(x[0]).trim());
+  if (keys.indexOf('創價班試算表') < 0) sh.appendRow(['創價班試算表', '']);
+  SITE_SETTINGS.forEach(([k, , d]) => { if (keys.indexOf(k) < 0) sh.appendRow([k, d]); });
+  Logger.log('網站設定：' + JSON.stringify(siteSettings_()));
   Logger.log('傳達事項資料夾：' + docFolder_().getName());
   const d = dutySheet_();
   try { Logger.log('行事曆同步：新增 ' + syncDutyCal_(true) + ' 場活動'); } catch (e) { Logger.log('行事曆同步失敗：' + e); }
