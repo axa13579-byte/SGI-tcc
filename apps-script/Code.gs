@@ -11,7 +11,9 @@
  *             範圍依他有填到哪一層決定（有地區→地區，有支部→支部，有本部→本部，都沒有→全區）。
  *             最後登入、登入次數由程式自動填，空白代表這個人還沒登入成功過。
  *   名單：    姓名｜職務｜本部｜支部｜地區｜組｜人才單位｜電話｜年齡（可多出其他欄，例如學生部別）
- *   出席：    姓名｜地區｜月份（2026-11）｜出席次數      ← 可以先空著
+ *   出席：    姓名｜地區｜月份（2026-11）｜出席次數      ← 學會系統匯出的月統計，可以先空著
+ *   出席紀錄：日期｜活動｜姓名｜本部｜支部｜地區｜登記人｜登記時間
+ *             ← 網站上每場活動打勾就會自動寫進來，一人一場一列；取消打勾會刪掉那一列
  */
 
 // 把 Google Cloud 建立的「OAuth 用戶端 ID」貼在這裡（結尾是 .apps.googleusercontent.com）
@@ -79,6 +81,8 @@ function handle_(req) {
     att[k][m === thisM ? 'month' : 'prev'] += Number(pick_(r, ['出席次數', '次數'])) || 0;
   });
 
+  if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
+
   markLogin_(ss, idx);
   const people = rows.map(r => {
     const p = {
@@ -98,7 +102,57 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope) };
+}
+
+const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
+
+/** 讀「出席紀錄」裡最近 6 個月、在這個人範圍內的紀錄 */
+function readRecs_(ss, inScope) {
+  const from = Utilities.formatDate(new Date(Date.now() - 186 * 864e5), TZ, 'yyyy-MM-dd');
+  return readTab_(ss, '出席紀錄').map(r => ({
+    d: dateOf_(r['日期']), ev: pick_(r, ['活動']), name: pick_(r, ['姓名']),
+    hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區'])
+  })).filter(r => r.d && r.d >= from && r.name && inScope(r)).map(r => ({ d: r.d, ev: r.ev, name: r.name, area: r.area }));
+}
+
+/**
+ * 網站在某場活動打勾／取消打勾。req = { action:'checkin', d:'2026-12-28', ev:'四部區會', items:[{ name, area, on }] }
+ * 只能登記自己範圍內、名單上有的人。
+ */
+function checkin_(ss, req, me, rows, inScope) {
+  const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100);
+  if (!d || !ev) return { ok: false, error: 'bad_event' };
+  const items = (req.items || []).slice(0, 800);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    let sh = ss.getSheetByName('出席紀錄');
+    if (!sh) { sh = ss.insertSheet('出席紀錄'); sh.getRange(1, 1, 1, REC_HEAD.length).setValues([REC_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+    const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+    const col = k => h.indexOf(k);
+    const data = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, h.length).getDisplayValues() : [];
+    const key = (n, a) => n + '|' + norm_(a);
+    const have = {};
+    data.forEach((r, i) => { if (dateOf_(r[col('日期')]) === d && String(r[col('活動')]).trim() === ev) have[key(String(r[col('姓名')]).trim(), r[col('地區')])] = i + 2; });
+    const stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    const add = [], del = [];
+    let skipped = 0;
+    const roster = rows.map(r => ({ name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) }));
+    items.forEach(it => {
+      const name = String(it.name || '').trim();
+      const p = roster.find(x => x.name === name && norm_(x.area) === norm_(it.area || ''));
+      if (!p || !inScope(p)) { skipped++; return; }
+      const k = key(p.name, p.area);
+      if (it.on && !have[k]) {
+        const row = h.map(c => ({ '日期': d, '活動': ev, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': me.name || me.email, '登記時間': stamp })[c] ?? '');
+        add.push(row); have[k] = -1;
+      } else if (!it.on && have[k] > 0) { del.push(have[k]); delete have[k]; }
+    });
+    del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add);
+    return { ok: true, added: add.length, removed: del.length, skipped: skipped, recs: readRecs_(ss, inScope) };
+  } finally { lock.releaseLock(); }
 }
 
 /** 確認 Google 登入的身分證明是真的、是給這個網站的 */
@@ -162,6 +216,10 @@ function monthOf_(s) {
   const m = String(s || '').match(/(\d{4})\D+(\d{1,2})/);
   return m ? m[1] + '-' + ('0' + m[2]).slice(-2) : '';
 }
+function dateOf_(s) {
+  const m = String(s || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  return m ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : '';
+}
 function phone_(s) {
   const d = String(s || '').replace(/[^\d+]/g, '');
   return /^9\d{8}$/.test(d) ? '0' + d : (d ? String(s).trim() : '');
@@ -176,7 +234,8 @@ function setup() {
   const tabs = {
     '登入名單': ['Gmail', '姓名', '職務', '範圍', '本部', '支部', '地區', '最後登入', '登入次數'],
     '名單': ['姓名', '職務', '本部', '支部', '地區', '組', '人才單位', '電話', '年齡'],
-    '出席': ['姓名', '地區', '月份', '出席次數']
+    '出席': ['姓名', '地區', '月份', '出席次數'],
+    '出席紀錄': REC_HEAD
   };
   Object.keys(tabs).forEach(n => {
     const sh = ss.getSheetByName(n) || ss.insertSheet(n);
@@ -186,6 +245,7 @@ function setup() {
     }
     if (n === '名單') sh.getRange('H:H').setNumberFormat('@');
     if (n === '出席') sh.getRange('C:C').setNumberFormat('@');
+    if (n === '出席紀錄') sh.getRange('A:A').setNumberFormat('@');
   });
   const me = Session.getEffectiveUser().getEmail();
   const login = ss.getSheetByName('登入名單');
