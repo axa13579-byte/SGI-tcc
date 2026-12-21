@@ -365,7 +365,8 @@ pages.roster = () => {
 const attEvents = () => {
   const from = addD(today, -31), to = addD(today, 31), my = myAreas(), seen = {}, list = [];
   const add = (d, t, k, who) => { const key = ymd(d) + '|' + t; if (seen[key]) return; seen[key] = 1; list.push({ key, ds: ymd(d), d, t, k, who }); };
-  events.filter(e => inScopeEv(e) && e.d >= from && e.d <= to).forEach(e => add(e.d, e.t, '日曆活動', a => e.hq === '全區' || !a.hq || strip(a.hq) === strip(e.hq)));
+  const calEv = live() && auth.cal && Array.isArray(auth.cal.list) ? auth.cal.list.map(x => ({ d: parseD(x.d), t: x.t, hq: evHq(x.t) })) : [];
+  [...calEv, ...events].filter(e => (calEv.length ? (e.hq === '全區' || !auth.me.hq || auth.me.hq === e.hq) : inScopeEv(e)) && e.d >= from && e.d <= to).forEach(e => add(e.d, e.t, '日曆活動', a => e.hq === '全區' || !a.hq || strip(a.hq) === strip(e.hq)));
   meetings.filter(m => m.date && m.date >= from && m.date <= to && my.some(a => strip(a.name) === strip(m.area))).forEach(m => add(m.date, m.area + '地區・' + m.grp + '組座談會', m.youth ? '座談會・青年主打' : '座談會', a => strip(a.name) === strip(m.area)));
   [...store.get('myEvs', []), ...recs()].forEach(r => { const d = parseD(r.d); if (d >= from && d <= to) add(d, r.ev, '其他活動', () => true); });
   return list;
@@ -398,7 +399,7 @@ pages.attend = () => {
   <button class="btn ghost" data-evdone="1" style="margin:12px 20px 0;width:calc(100% - 40px)">← 回活動列表（勾好的都已存好）</button>
   ${g.map(({ a, ps }, gi) => { const k = ps.filter(p => on(p, a)).length; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
     <div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>
-    ${ps.map((p, pi) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>'}
+    ${ps.map((p, pi) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || (LIVE && !live() ? '<p class="note" style="color:var(--r);font-weight:700">還沒登入：請按上面的 Google 按鈕登入，就會出現你範圍內的夥伴可以勾選。</p>' : '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>')}
   <div class="sumbar"><div style="font-size:13px;min-width:0">${esc(ev.t)}</div><div style="flex:none;font-weight:700">參加 <span class="num">${n}</span> 人<span style="font-size:13px;color:#D0D5DD;font-weight:500"> / 應到 ${all}</span></div></div>
   <p class="note">打勾就存好了，不用按送出。勾錯了再點一次就取消。</p>`;
 };
