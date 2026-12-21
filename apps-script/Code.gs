@@ -108,7 +108,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_() };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_() };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -320,8 +320,9 @@ function isRed_(hex) {
  * 分頁「創價班」：一場活動一列，日期近的排上面。負責人直接在試算表填，或區級在網站上新增、修改。
  * 放在「設定」分頁「創價班試算表」那格的試算表裡；沒填就放在這份名單試算表。
  */
-const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '創價班1', '創價班2', '創價班3', '備註', '最後修改'];
-const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 's1', 's2', 's3', 'note'];
+const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '創價班1', '創價班2', '創價班3', '場控', '司儀', '音控', '副唱導1', '副唱導2', '備註', '最後修改'];
+const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 's1', 's2', 's3', 'ctrl', 'emcee', 'sound', 'sub1', 'sub2', 'note'];
+const DUTY_ROLE_COLS = ['場控', '司儀', '音控', '副唱導1', '副唱導2'];
 
 function dutySheet_() {
   const id = sheetId_(setting_('創價班試算表'));
@@ -335,7 +336,7 @@ function dutySheet_() {
     sh.getRange('B:B').setNumberFormat('@');
     sh.getRange('E:E').setNumberFormat('@');
     sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 4, 140);
-    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '']]).setFontColor('#98A2B3');
+    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '', '', '', '', '', '']]).setFontColor('#98A2B3');
   }
   let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   if (h[6] === '內場' && h[7] === '外場') {
@@ -345,7 +346,13 @@ function dutySheet_() {
     if (sh.getLastRow() >= 2 && /^（範例）/.test(String(sh.getRange(2, 3).getDisplayValue()))) sh.getRange(2, 7, 1, 3).setValues([['班員姓名', '班員姓名', '班員姓名']]);
     h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   }
-  if (DUTY_HEAD.slice(0, 10).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
+  if (h[8] === '創價班3' && h[9] === '備註' && h[10] === '最後修改') {
+    // 加上 場控、司儀、音控、副唱導1、副唱導2（放在 創價班3 後面，原本的備註、最後修改往右移）
+    sh.insertColumnsAfter(9, DUTY_ROLE_COLS.length);
+    sh.getRange(1, 10, 1, DUTY_ROLE_COLS.length).setValues([DUTY_ROLE_COLS]);
+    h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  }
+  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
 }
 
@@ -389,6 +396,30 @@ function dutySafe_() {
  * 行事曆名稱可在「設定」分頁 A 欄「行事曆名稱」改。
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
+/** 網站「活動提醒」：這週一到下週日的行事曆活動，暫存 10 分鐘 */
+function calEvents_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('cal_v1');
+  if (hit) return JSON.parse(hit);
+  const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
+  const cal = CalendarApp.getCalendarsByName(name)[0];
+  if (!cal) throw new Error('找不到行事曆「' + name + '」');
+  const now = new Date();
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+  const end = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 14);
+  const list = cal.getEvents(mon, end).map(e => {
+    const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
+    const us = t.indexOf('_');
+    if (us > 0) { if (!p) p = t.slice(us + 1).trim(); t = t.slice(0, us).trim(); }
+    const all = e.isAllDayEvent();
+    return { d: Utilities.formatDate(e.getStartTime(), TZ, 'yyyy-MM-dd'), s: all ? '' : Utilities.formatDate(e.getStartTime(), TZ, 'HH:mm'), e: all ? '' : Utilities.formatDate(e.getEndTime(), TZ, 'HH:mm'), t: safe_(t, 80), p: safe_(p, 60) };
+  });
+  const out = { list: list, at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
+  cache.put('cal_v1', JSON.stringify(out), 600);
+  return out;
+}
+function calSafe_() { try { return calEvents_(); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 /** 集合時間：活動開始前 30 分鐘；總會提前 1 小時 30 分 */
 function gatherOf_(time, ev) {
   const m = String(time || '').match(/^\s*(\d{1,2})[:：](\d{2})/);
@@ -429,7 +460,7 @@ function syncDutyCal_(force) {
       if (!ev || have[d + '|' + ev]) return;
       have[d + '|' + ev] = 1;
       const tm = e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm');
-      rows.push([d, tm, ev, place, gatherOf_(tm, ev), '', '', '', '', '', '自動（行事曆）']);
+      rows.push([d, tm, ev, place, gatherOf_(tm, ev)].concat(Array(DUTY_HEAD.length - 6).fill(''), ['自動（行事曆）']));
     });
     const old = Utilities.formatDate(new Date(Date.now() - 62 * 864e5), TZ, 'yyyy-MM-dd');
     Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
@@ -463,7 +494,7 @@ function dutySave_(req, me) {
     }
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
-    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.ctrl, 40), safe_(f.emcee, 40), safe_(f.sound, 40), safe_(f.sub1, 40), safe_(f.sub2, 40), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
     return { ok: true, duty: dutyList_() };
