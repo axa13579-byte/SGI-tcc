@@ -249,18 +249,25 @@ pages.meetings = () => {
   <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。指導幹部和御書講師填進試算表後，這裡會自動出現。</p>`;
 };
 
+/* 抽火種：每天自動換成官方「每日箴言」，再抽一張從整年 366 則＋主題箴言裡抽 */
+const DAILY = window.DAILY || {};
+const dKey = d => (d.getMonth() + 1) + '-' + d.getDate();
+const DECK = (() => { const seen = new Set(), out = []; Object.entries(DAILY).forEach(([k, [text, src]]) => { if (!seen.has(text)) { seen.add(text); out.push({ text, src, day: k }); } }); D.quotes.forEach(q => { if (!seen.has(q.text)) { seen.add(q.text); out.push({ text: q.text, src: q.src, t: q.t }); } }); return out; })();
+const todayQ = () => { const k = dKey(today), x = DAILY[k]; return x ? { text: x[0], src: x[1], day: k, today: 1 } : DECK[Math.floor((today - new Date(today.getFullYear(), 0, 0)) / 864e5) % DECK.length]; };
 pages.fire = () => {
-  const st = pages.fire.st || (pages.fire.st = { t: '全部', i: Math.floor(Math.random() * D.quotes.length) });
-  const deck = D.quotes.filter(q => st.t === '全部' || q.t === st.t);
-  const q = deck[st.i % deck.length];
+  const st = pages.fire.st || (pages.fire.st = { t: '全部', q: null });
+  const deck = DECK.filter(q => st.t === '全部' || q.text.includes(st.t) || q.t === st.t);
+  const q = st.q || todayQ();
+  const isToday = !st.q;
   return `${head('home', '今日指導')}
-  ${title('DAILY SPARK', '翻開今天的', '火種', '', '想著今天要突破的挑戰，抽一張給自己。')}
-  <div class="chips" style="padding:16px 20px 0">${['全部', '勇氣', '青春', '希望', '鼓勵'].map(t => `<button class="chip ${st.t === t ? 'on' : ''}" data-qt="${t}">${t}</button>`).join('')}</div>
-  <article class="qcard"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:var(--b)"><span>${esc(q.t)}・第 ${st.i % deck.length + 1} / ${deck.length} 張</span><span style="color:var(--r)">🔥</span></div>
-  <p>${esc(q.text)}</p><div style="border-top:1px solid #EEF0F4;padding-top:12px"><b>池田大作</b><div style="font-size:13px;color:var(--mute)">${esc(q.src)}</div></div></article>
-  <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><button class="btn red" id="draw">再抽一張</button><button class="btn ghost" id="copyq">複製這張</button></div>
-  <a class="btn ghost" style="margin:10px 20px 0;display:flex" href="https://www.daisakuikeda.org/cht/sub/quotations/index.html">看今天的池田大作每日箴言 ↗</a>
-  <p class="note">箴言摘自池田大作官方網站（daisakuikeda.org）。</p>`;
+  ${title('DAILY SPARK', '翻開今天的', '火種', '', isToday ? '每天早上自動換一則新的箴言。' : '想著今天要突破的挑戰，抽一張給自己。')}
+  <article class="qcard"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:var(--b)"><span>${isToday ? `今日箴言・${today.getMonth() + 1} 月 ${today.getDate()} 日` : `隨機抽卡${st.t !== '全部' ? '・' + esc(st.t) : ''}`}</span><span style="color:var(--r)">🔥</span></div>
+  <p style="white-space:pre-line">${esc(q.text)}</p><div style="border-top:1px solid #EEF0F4;padding-top:12px"><b>池田大作</b><div style="font-size:13px;color:var(--mute)">${esc(q.src)}</div></div></article>
+  <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><button class="btn red" id="draw">${isToday ? '抽一張' : '再抽一張'}</button><button class="btn ghost" id="copyq">複製這張</button></div>
+  ${isToday ? '' : `<button class="btn ghost" id="qToday" style="margin:10px 20px 0;width:calc(100% - 40px)">回到今日箴言</button>`}
+  <div style="padding:20px 20px 0;font-size:14px;font-weight:700">想抽哪一類？</div>
+  <div class="chips" style="padding:8px 20px 0">${['全部', '勇氣', '青春', '希望', '鼓勵', '幸福', '友情'].map(t => `<button class="chip ${st.t === t ? 'on' : ''}" data-qt="${t}">${t}</button>`).join('')}</div>
+  <p class="note">共 ${DECK.length} 則，取自池田大作官方網站的<a href="https://www.daisakuikeda.org/cht/sub/quotations/index.html">每日箴言</a>和主題箴言。</p>`;
 };
 
 pages.encourage = () => {
@@ -477,9 +484,10 @@ app.addEventListener('click', e => {
   if (d.calw) { store.set('calW', +d.calw); return rerender(); }
   if (d.f) { pages.meetings.st.f = d.f; pages.meetings.st.open = ''; return rerender(); }
   if (d.open !== undefined) { const s = pages.meetings.st; s.open = s.open === d.open ? '' : d.open; return rerender(); }
-  if (d.qt) { pages.fire.st.t = d.qt; pages.fire.st.i = 0; return rerender(); }
-  if (t.id === 'draw') { const s = pages.fire.st; const n = D.quotes.filter(q => s.t === '全部' || q.t === s.t).length; s.i = (s.i + 1 + Math.floor(Math.random() * Math.max(1, n - 1))) % n; return rerender(); }
-  if (t.id === 'copyq') { const s = pages.fire.st; const deck = D.quotes.filter(q => s.t === '全部' || q.t === s.t); const q = deck[s.i % deck.length]; navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
+  if (d.qt) { const s = pages.fire.st; s.t = d.qt; const deck = DECK.filter(q => s.t === '全部' || q.text.includes(s.t) || q.t === s.t); s.q = deck[Math.floor(Math.random() * deck.length)] || null; return rerender(); }
+  if (t.id === 'draw') { const s = pages.fire.st; const deck = DECK.filter(q => (s.t === '全部' || q.text.includes(s.t) || q.t === s.t) && q !== s.q); s.q = deck[Math.floor(Math.random() * deck.length)] || null; return rerender(); }
+  if (t.id === 'qToday') { pages.fire.st.q = null; pages.fire.st.t = '全部'; return rerender(); }
+  if (t.id === 'copyq') { const q = pages.fire.st.q || todayQ(); navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
   if (d.ef) { pages.encourage.st.f = d.ef; return rerender(); }
   if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
