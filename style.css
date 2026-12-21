@@ -162,3 +162,15 @@ details.ar summary .num{font-size:26px}
   .days{grid-template-columns:repeat(3,minmax(0,1fr))}
   .areas{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+/* 活動點名・出席統整 */
+.evrow{width:100%;border:0;background:transparent;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.evrow:hover{background:#F9FAFB}
+.attl{display:block;margin-top:2px;color:var(--b)!important;font-size:12px!important;line-height:1.4}
+.tblw{padding:0;overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:14px;min-width:360px}
+.tbl th,.tbl td{padding:10px 12px;border-bottom:1px solid #EEF0F4;text-align:right;white-space:nowrap}
+.tbl th[scope=row],.tbl thead th:first-child{text-align:left;font-weight:500;white-space:normal}
+.tbl thead th{font-size:12px;color:var(--mute);font-weight:700;background:#F9FAFB}
+.tbl tr.sub{background:#F4F6FB}.tbl tr.sub th{font-weight:700}
+.tbl tr.tot{background:var(--ink);color:#fff}.tbl tr.tot th{font-weight:900}
