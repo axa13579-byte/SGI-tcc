@@ -89,7 +89,7 @@ function applyLive(j) {
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
   auth.state = 'in'; auth.me = me; auth.err = '';
-  auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null;
+  auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -218,6 +218,7 @@ pages.home = () => {
      <span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span>
      <span class="go">抽一張給自己 →</span></a>
   </div>`; })()}
+  ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
     ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
   </div></section>
@@ -638,15 +639,17 @@ const lvOf = lv => lv === '區級' || lv === '區級以上' ? '區級以上' : '
 const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
+const liveDocs = () => live() && Array.isArray(auth.docs);
 pages.files = () => {
-  const docs = store.get('docs', []);
+  const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
   const st = pages.files.st || (pages.files.st = { lv: '全部' });
-  const seen = docs.filter(d => canSee(d.lv) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
+  const seen = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
   const months = [...new Set(seen.map(d => d.month))];
-  const admin = role.lvl === 0;
+  const admin = liveDocs() ? auth.me.scope === '全區' : role.lvl === 0;
   return `${head('home', '資料')}
   ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
   ${roleSelect()}
+  ${hlCards(0)}
   ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料 <span class="tag y" style="vertical-align:middle">試作</span></h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
@@ -655,13 +658,13 @@ pages.files = () => {
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${i ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px"></div>
-    <button class="btn" type="submit" style="width:100%;margin-top:12px">加入清單（試作：只存在這台裝置）</button></form></section>` : ''}
+    <button class="btn" type="submit" style="width:100%;margin-top:12px">${liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></section>` : ''}
   <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
-  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" data-del="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
+  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
   <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
    ${[['座談會表（試算表）', '#files'], ['男子部雲端資料夾', '#files'], ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${u}" style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
-  <p class="note">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
+  <p class="note">${liveDocs() ? '檔案存在區男子部長的雲端硬碟（不公開），只有登入、而且有權限的幹部能在這裡看：「區級以上」只有區級看得到，「地區級以上」所有幹部都看得到。PDF 和圖片可以直接看內容，Word、PPT 請下載或先存成 PDF 再上傳。' : ''}</p><p class="note" style="${liveDocs() ? 'display:none' : ''}">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
 };
 
 /* ---------- 路由 ---------- */
@@ -712,6 +715,9 @@ app.addEventListener('click', e => {
   if (d.cdel) { const [row, name, ...at] = d.cdel.split('|'); if (confirm('確定刪除這筆紀錄？')) careApi({ action: 'care_del', row: +row, name, at: at.join('|') }, '已刪除'); return; }
   if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
+  if (d.dview) return viewDoc(d.dview);
+  if (d.dhl) return editHl(d.dhl);
+  if (d.ddel) { const x = (auth.docs || []).find(y => y.id === d.ddel); if (x && confirm('確定刪除「' + x.name + '」？大家都會看不到。')) docApi({ action: 'doc_del', id: d.ddel }).then(j => { if (j && j.ok) { toast('已刪除'); rerender(); } }); return; }
   if (d.del) { store.set('docs', store.get('docs', []).filter(x => x.id !== d.del)); toast('已刪除'); return rerender(); }
   if (d.rf) { pages.roster.st.f = d.rf; return rerender(); }
   if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
@@ -824,6 +830,160 @@ async function saveEvRole(d, ev, fields) {
     pages.calendar.st.open = ''; toast('已存好'); rerender();
   } catch (e) { toast('網路有問題，沒存到'); }
 }
+async function docApi(body) {
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
+    const j = await r.json();
+    if (Array.isArray(j.docs)) { auth.docs = j.docs; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.docs = j.docs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
+    if (Array.isArray(j.hls)) { auth.hls = j.hls; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.hls = j.hls; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
+    if (!j.ok) toast(j.error === 'no_permission' ? '你沒有這份資料的權限' : j.error === 'too_big' ? '檔案太大（上限 15 MB）' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒成功（' + j.error + '）');
+    return j;
+  } catch (e) { toast('網路有問題，請再試一次'); return null; }
+}
+document.addEventListener('click', e => { const h = e.target.closest && e.target.closest('#docView [data-dhl]'); if (h) return editHl(h.dataset.dhl); if (e.target.id === 'dvClose' || e.target.id === 'docView') { const v = document.getElementById('docView'); if (v) v.remove(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const v = document.getElementById('docView'); if (v) v.remove(); } });
+const fileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); });
+async function uploadDocs(form) {
+  const month = document.getElementById('upMonth').value || thisMonth();
+  const kind = document.getElementById('upKind').value;
+  const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  let n = 0;
+  for (const f of picked) {
+    if (f.size > 15 * 1024 * 1024) { toast(f.name + ' 超過 15 MB，沒有上傳'); continue; }
+    btn.textContent = '上傳中… ' + (n + 1) + ' / ' + picked.length;
+    const j = await docApi({ action: 'doc_up', month, kind, lv, name: f.name, mime: f.type || 'application/octet-stream', b64: await fileB64(f) });
+    if (j && j.ok) n++;
+  }
+  picked = []; toast('已上傳 ' + n + ' 個檔案'); rerender();
+}
+// PDF 用 pdf.js 畫成圖片，手機也能直接看（不靠瀏覽器內建的 PDF 檢視器）
+let pdfjsP = null;
+const loadPdfjs = () => pdfjsP || (pdfjsP = import('./vendor/pdfjs/pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.mjs'; return m; }));
+async function renderPdf(url, box) {
+  try {
+    const lib = await loadPdfjs();
+    const doc = await lib.getDocument({ url, cMapUrl: './vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/pdfjs/standard_fonts/' }).promise;
+    box.innerHTML = '';
+    const w = Math.min(box.clientWidth || 800, 1000) - 16, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (!box.isConnected) return;
+      const page = await doc.getPage(i), vp0 = page.getViewport({ scale: 1 }), sc = w / vp0.width, vp = page.getViewport({ scale: sc * dpr });
+      const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; c.style.width = (vp.width / dpr) + 'px'; c.style.height = (vp.height / dpr) + 'px';
+      box.appendChild(c);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    }
+  } catch (e) { box.innerHTML = '<p style="padding:24px;text-align:center">這份 PDF 沒辦法在這裡顯示，請按「下載」打開。</p>'; }
+}
+async function viewDoc(id) {
+  const x = (auth.docs || []).find(y => y.id === id); if (!x) return;
+  const show = (url, mime) => {
+    const old = document.getElementById('docView'); if (old) old.remove();
+    const pdf = /pdf/.test(mime) || /\.pdf$/i.test(x.name), img = /^image\//.test(mime);
+    const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
+    v.innerHTML = `<div class="dvbox"><div class="dvh"><b>${esc(x.name)}</b><a class="chip" href="${url}" download="${esc(x.name)}" style="display:flex;align-items:center;font-size:14px">下載</a>${pdf ? `<a class="chip" href="${url}" target="_blank" rel="noopener" style="display:flex;align-items:center;font-size:14px">新分頁開</a>` : ''}${pdf && auth.me && auth.me.scope === '全區' ? `<button class="chip on" data-dhl="${esc(id)}" style="font-size:14px">整理重點</button>` : ''}<button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
+      <div class="dvb">${pdf ? `<div class="dvpages" id="dvPages"><p style="padding:24px;text-align:center">載入中…</p></div>` : img ? `<img src="${url}" alt="${esc(x.name)}">` : `<p style="padding:24px;text-align:center">這種檔案（Word、PPT 等）手機上不能直接預覽，請按「下載」打開。<br>想讓大家直接看，可以先存成 PDF 再上傳。</p>`}</div></div>`;
+    document.body.appendChild(v);
+    if (pdf) renderPdf(url, document.getElementById('dvPages'));
+  };
+  const b = await docBlob(id);
+  if (b) show(b.url, b.mime);
+}
+async function docBlob(id) {
+  if (blobs[id] && blobs[id].url) return blobs[id];
+  toast('讀取中…');
+  const j = await docApi({ action: 'doc_get', id });
+  if (!j || !j.ok) return null;
+  const bin = atob(j.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([u8], { type: j.mime || 'application/octet-stream' }));
+  return (blobs[id] = { url, mime: j.mime || '' });
+}
+/* ---------- 傳達重點：從 PDF 讀出文字、分段，區級勾選要公開的段落 ---------- */
+// 傳達資料 PDF 文字 → 一段一段（壹、貳…大段，一、二、…小段）
+const L1 = /^[壹貳參肆伍陸柒捌玖拾]+、\s*/, L2 = /^[一二三四五六七八九十]+、\s*/;
+const MARK = /^(（[一二三四五六七八九十]+）|\(\d+\)|\d+[.、．]|[一二三四五六七八九十]+、|[壹貳參肆伍陸柒捌玖拾]+、|[●•◎※★■□◆▲►✓]|序\s)/;
+const BRIEF_ALL = /座談會|弘教|擴大目標|廣布目標|年間主要活動|活動主題|活動大綱|御本尊|新會員|實動會員|創價新聞/;
+function tidyBrief(lines) {
+  const out = [];
+  lines.forEach(l => { l = l.trim(); if (!l) return; const p = out[out.length - 1]; if (p !== undefined && !MARK.test(l) && !/[：:。！？」』）)；;]$/.test(p) && p.length >= 12) out[out.length - 1] = p + (/[A-Za-z0-9]$/.test(p) && /^[A-Za-z0-9]/.test(l) ? ' ' : '') + l; else out.push(l); });
+  return out.join('\n');
+}
+function splitBrief(text) {
+  let lines = String(text).split('\n').map(l => l.replace(/\s+/g, ' ').trim());
+  const pg = l => /^\d{1,3}$/.test(l);
+  const lastL1 = lines.reduce((a, l, i) => L1.test(l) ? i : a, -1);
+  const secs = []; let s1 = null, cur = null;
+  const push = (t, top) => { cur = { top, t, body: [] }; secs.push(cur); };
+  lines.forEach((l, i) => {
+    if (!l || pg(l)) return;
+    if (L1.test(l)) { s1 = l.replace(L1, '').trim(); push('', s1); return; }
+    if (i > lastL1 && lastL1 >= 0 && pg(lines[i - 1] || '') && l.length <= 32 && !MARK.test(l) && /^一、/.test(lines[i + 1] || '')) { s1 = l; push('', s1); return; }
+    if (!cur) { if (secs.length || !/區長會|傳達/.test(l)) { push('', l.slice(0, 40)); cur.body.push(l); } return; }
+    if (L2.test(l)) {
+      // 大段剛開始、還沒內容時，就把小段當成第一個
+      const t2 = l.replace(L2, '').trim();
+      if (!cur.t && !cur.body.length) cur.t = t2;
+      else if (cur.t && !/^\s*$/.test(t2) && !/[：:]$/.test(t2) && (lines[i + 1] || '').match(L2) && cur.top === s1 && cur.body.length < 3) cur.body.push(l); // 一行的小項目併進前一段
+      else push(t2, s1);
+      cur.mk = l.match(L2)[0].trim();
+      return;
+    }
+    cur.body.push(l);
+  });
+  return secs.map(x => {
+    const head = x.t.length > 36 ? x.t.slice(0, 36) + '…' : x.t;
+    const title = x.top + (head ? '｜' + head.replace(/[：:]$/, '') : '');
+    const body = (x.t.length > 36 ? x.t + '\n' : '') + tidyBrief(x.body);
+    const other = /婦人部|壯年部|女子部/.test(head) && !/男子部|四部|青年/.test(head);
+    const on = BRIEF_ALL.test(title) && !other;
+    return { t: title.slice(0, 100), c: body.trim(), aud: on ? '全體' : '幹部', on };
+  }).filter(x => x.t);
+}
+async function pdfText(url) {
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ url, cMapUrl: './vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/pdfjs/standard_fonts/' }).promise;
+  let t = '';
+  for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); tc.items.forEach(it => { t += (it.str || '') + (it.hasEOL ? '\n' : ''); }); t += '\n'; }
+  return t;
+}
+const HL_AUD = [['全體', '所有登入的人'], ['幹部', '地區級以上幹部'], ['區級', '只有區級']];
+async function editHl(id) {
+  const x = (auth.docs || []).find(y => y.id === id); if (!x) return;
+  const b = await docBlob(id); if (!b) return;
+  toast('正在讀 PDF 裡的文字…');
+  let fresh = [];
+  try { fresh = splitBrief(await pdfText(b.url)); } catch (e) { return toast('這份 PDF 讀不出文字（可能是掃描圖片）'); }
+  const old = (auth.hls || []).filter(h => h.doc === id).map(h => ({ t: h.t, c: h.c, aud: h.aud, on: true }));
+  const items = old.concat(fresh.filter(f => !old.some(o => o.t === f.t)).map(f => old.length ? Object.assign(f, { on: false }) : f));
+  if (!items.length) return toast('這份 PDF 讀不出文字（可能是掃描圖片）');
+  const dv = document.getElementById('docView'); if (dv) dv.remove();
+  const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
+  let top = '';
+  v.innerHTML = `<div class="dvbox"><div class="dvh"><b>整理重點・${esc(x.name)}</b><button class="chip on" id="hlSave" style="font-size:14px">發布</button><button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
+    <div class="dvb" style="display:block;background:#fff"><div class="hled">
+    <p class="hlhint">網站已經把 PDF 分成 ${items.length} 段，${old.length ? '打勾的是已經發布的。' : '先幫你勾好座談會、廣布目標、年間活動這類大家都要知道的。'}勾選要公開的段落、選給誰看，內容可以直接改，最後按右上角「發布」。登入的人就會在首頁和資料頁看到。</p>
+    ${items.map((it, i) => { const g = (it.t.split('｜')[0]); const h = g !== top ? `<h3>${esc(g)}</h3>` : ''; top = g; return h + `<div class="hlit ${it.on ? 'on' : ''}" data-i="${i}"><label class="hlck"><input type="checkbox" ${it.on ? 'checked' : ''}><span>${esc(it.t.split('｜').slice(1).join('｜') || it.t)}</span></label>
+      <div class="hlrow"><select aria-label="給誰看">${HL_AUD.map(([k, d]) => `<option value="${k}" ${it.aud === k ? 'selected' : ''}>給${k}看（${d}）</option>`).join('')}</select></div>
+      <details><summary>看內容／修改（${it.c.length} 字）</summary><input class="hlt" value="${esc(it.t)}" aria-label="標題"><textarea class="hlc" rows="8" aria-label="內容">${esc(it.c)}</textarea></details></div>`; }).join('')}
+    </div></div></div>`;
+  document.body.appendChild(v);
+  v.addEventListener('change', e => { const it = e.target.closest('.hlit'); if (it && e.target.type === 'checkbox') it.classList.toggle('on', e.target.checked); });
+  v.querySelector('#hlSave').addEventListener('click', async ev => {
+    const out = [...v.querySelectorAll('.hlit')].filter(el => el.querySelector('input[type=checkbox]').checked).map(el => ({ t: el.querySelector('.hlt').value.trim(), c: el.querySelector('.hlc').value.trim(), aud: el.querySelector('select').value })).filter(o => o.t);
+    if (!out.length && !confirm('一段都沒勾，要把這份的重點全部撤下嗎？')) return;
+    ev.target.disabled = true; ev.target.textContent = '發布中…';
+    const j = await docApi({ action: 'hl_save', doc: id, month: x.month, src: x.name, items: out });
+    if (j && j.ok) { v.remove(); toast(out.length ? '已發布 ' + out.length + ' 段重點' : '已撤下'); rerender(); } else { ev.target.disabled = false; ev.target.textContent = '發布'; }
+  });
+}
+const hlBody = c => esc(c).split('\n').map(l => /男子部/.test(l) ? `<mark>${l}</mark>` : l).join('<br>');
+function hlCards(max) {
+  const hl = auth.hls || []; if (!live() || !hl.length) return '';
+  const m = hl[0].month, list = hl.filter(h => h.month === m), show = max ? list.slice(0, max) : list;
+  return `<section class="sec"><div class="sechead"><h2>${esc(m.replace('-', '.'))} 傳達重點</h2>${max ? `<a href="#files" style="font-size:14px;font-weight:700">全部 ${list.length} 則 →</a>` : ''}</div><div class="hlcards">
+   ${show.map(h => `<details class="card hlcard"${max ? '' : ''}><summary><span class="tag ${h.aud === '全體' ? 'y' : h.aud === '區級' ? 'r' : 'b'}">${esc(h.aud)}</span><b>${esc(h.t.split('｜').pop())}</b><small>${esc(h.t.includes('｜') ? h.t.split('｜')[0] : h.src)}</small></summary><div class="hlbody">${hlBody(h.c)}</div><small class="hlsrc">出處：${esc(h.src)}</small></details>`).join('')}</div>
+   ${max ? '' : '<p style="font-size:12px;color:var(--mute);margin:8px 2px 0">黃底是提到男子部的句子。</p>'}</section>`;
+}
 async function careApi(body, okMsg) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
@@ -876,6 +1036,7 @@ app.addEventListener('submit', e => {
   if (e.target.id !== 'upForm') return;
   e.preventDefault();
   if (!picked.length) return toast('先選要上傳的檔案');
+  if (liveDocs()) return uploadDocs(e.target);
   const month = document.getElementById('upMonth').value || thisMonth();
   const kind = document.getElementById('upKind').value;
   const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';

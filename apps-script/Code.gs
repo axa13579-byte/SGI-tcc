@@ -92,6 +92,10 @@ function handle_(req) {
   // 關懷紀錄只給幹部（職務不是部員／會員，或區級），而且看不到寫自己的紀錄
   const careLead = me.scope === '全區' || (!!me.role && !/部員|會員/.test(me.role));
   const careScope = c => careLead && inScope(c) && !(me.listedName && c.name === me.listedName);
+  if (req.action === 'doc_up') return docUp_(ss, req, me);
+  if (req.action === 'doc_get') return docGet_(ss, req, me, careLead);
+  if (req.action === 'doc_del') return docDel_(ss, req, me);
+  if (req.action === 'hl_save') return hlSave_(ss, req, me);
   if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
   if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
 
@@ -114,7 +118,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -126,6 +130,124 @@ function readRecs_(ss, inScope) {
     d: dateOf_(r['日期']), ev: pick_(r, ['活動']), name: pick_(r, ['姓名']),
     hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區'])
   })).filter(r => r.d && r.d >= from && r.name && inScope(r)).map(r => ({ d: r.d, ev: r.ev, name: r.name, area: r.area }));
+}
+
+/* ---------- 傳達事項（上傳資料）----------
+ * 檔案存在你雲端硬碟的資料夾「中區男子部傳達事項（勿外流）」（不共用），清單記在分頁「傳達事項」。
+ * 上傳、刪除：區級（範圍＝全區）。
+ * 看：給「區級以上」的只有區級看得到；給「地區級以上」的，所有幹部（職務不是部員）都看得到。
+ * 網站透過這支程式把檔案內容傳給有權限的人，所以資料夾不用共用給任何人。
+ */
+const DOC_HEAD = ['月份', '類別', '給誰看', '檔名', '檔案ID', '大小', '上傳人', '上傳時間'];
+const DOC_MAX = 15 * 1024 * 1024;
+function docSheet_(ss) {
+  let sh = ss.getSheetByName('傳達事項');
+  if (!sh) { sh = ss.insertSheet('傳達事項'); sh.getRange(1, 1, 1, DOC_HEAD.length).setValues([DOC_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+  return sh;
+}
+function docFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('docs_folder');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = DriveApp.createFolder('中區男子部傳達事項（勿外流）');
+  props.setProperty('docs_folder', f.getId());
+  return f;
+}
+const docLv_ = lv => /區級/.test(lv) && !/地區/.test(lv) ? '區級以上' : '地區級以上';
+const docCanSee_ = (lv, me, lead) => docLv_(lv) === '區級以上' ? me.scope === '全區' : (me.scope === '全區' || lead);
+function readDocs_(ss, me, lead) {
+  try {
+    const sh = ss.getSheetByName('傳達事項');
+    if (!sh || sh.getLastRow() < 2) return [];
+    return sh.getRange(2, 1, sh.getLastRow() - 1, DOC_HEAD.length).getDisplayValues().map(r => ({
+      month: String(r[0]).trim(), kind: String(r[1]).trim(), lv: docLv_(r[2]), name: String(r[3]).trim(), id: String(r[4]).trim(), size: Number(String(r[5]).replace(/\D/g, '')) || 0, by: String(r[6]).trim(), at: String(r[7]).trim()
+    })).filter(d => d.id && d.name && docCanSee_(d.lv, me, lead));
+  } catch (e) { return []; }
+}
+function docUp_(ss, req, me) {
+  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  const name = safe_(String(req.name || '').replace(/[\\/:*?"<>|]/g, '_'), 120) || '檔案';
+  const month = /^\d{4}-\d{2}$/.test(req.month) ? req.month : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
+  const kind = safe_(req.kind, 30) || '其他', lv = docLv_(req.lv);
+  let bytes;
+  try { bytes = Utilities.base64Decode(String(req.b64 || '')); } catch (e) { return { ok: false, error: 'bad_file' }; }
+  if (!bytes.length || bytes.length > DOC_MAX) return { ok: false, error: 'too_big' };
+  const file = docFolder_().createFile(Utilities.newBlob(bytes, String(req.mime || 'application/octet-stream').slice(0, 100), name));
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) { file.setTrashed(true); return { ok: false, error: 'busy' }; }
+  try {
+    docSheet_(ss).appendRow([month, kind, lv, name, file.getId(), bytes.length, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
+  } finally { lock.releaseLock(); }
+  return { ok: true, docs: readDocs_(ss, me, true) };
+}
+function docGet_(ss, req, me, lead) {
+  const d = readDocs_(ss, me, lead).find(x => x.id === String(req.id || ''));
+  if (!d) return { ok: false, error: 'no_permission' };
+  const blob = DriveApp.getFileById(d.id).getBlob();
+  const bytes = blob.getBytes();
+  if (bytes.length > DOC_MAX) return { ok: false, error: 'too_big' };
+  return { ok: true, name: d.name, mime: blob.getContentType(), b64: Utilities.base64Encode(bytes) };
+}
+function docDel_(ss, req, me) {
+  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = docSheet_(ss);
+    if (sh.getLastRow() >= 2) {
+      const ids = sh.getRange(2, 5, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0]).trim());
+      const i = ids.indexOf(String(req.id || ''));
+      if (i >= 0) { try { DriveApp.getFileById(ids[i]).setTrashed(true); } catch (e) {} sh.deleteRow(i + 2); }
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, docs: readDocs_(ss, me, true) };
+}
+
+/* ---------- 傳達重點 ----------
+ * 分頁「傳達重點」：區級從上傳的 PDF 挑出來、整理好要公開的段落，一段一列。
+ * 給誰看：全體（所有登入的人）、幹部（地區級以上幹部）、區級。
+ * 同一份來源檔重新整理時，舊的那幾列會整批換掉。
+ */
+const HL_HEAD = ['月份', '來源檔ID', '來源檔名', '標題', '內容', '給誰看', '排序', '發布人', '時間'];
+const HL_AUD = ['全體', '幹部', '區級'];
+function hlSheet_(ss) {
+  let sh = ss.getSheetByName('傳達重點');
+  if (!sh) { sh = ss.insertSheet('傳達重點'); sh.getRange(1, 1, 1, HL_HEAD.length).setValues([HL_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(5, 480); }
+  return sh;
+}
+const hlAud_ = a => HL_AUD.indexOf(String(a || '').trim()) >= 0 ? String(a).trim() : '幹部';
+const hlCanSee_ = (aud, me, lead) => aud === '全體' || (aud === '幹部' ? (me.scope === '全區' || lead) : me.scope === '全區');
+function readHls_(ss, me, lead) {
+  try {
+    const sh = ss.getSheetByName('傳達重點');
+    if (!sh || sh.getLastRow() < 2) return [];
+    return sh.getRange(2, 1, sh.getLastRow() - 1, HL_HEAD.length).getDisplayValues().map(r => ({
+      month: String(r[0]).trim(), doc: String(r[1]).trim(), src: String(r[2]).trim(), t: String(r[3]).trim(), c: String(r[4]), aud: hlAud_(r[5]), n: Number(r[6]) || 0, by: String(r[7]).trim(), at: String(r[8]).trim()
+    })).filter(h => h.t && hlCanSee_(h.aud, me, lead)).sort((a, b) => b.month.localeCompare(a.month) || a.doc.localeCompare(b.doc) || a.n - b.n);
+  } catch (e) { return []; }
+}
+function hlSave_(ss, req, me) {
+  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  const doc = String(req.doc || '').slice(0, 100);
+  if (!doc) return { ok: false, error: 'bad_request' };
+  const month = /^\d{4}-\d{2}$/.test(req.month) ? req.month : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
+  const src = safe_(req.src, 120), by = safe_(me.listedName) || me.email, at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+  const items = (Array.isArray(req.items) ? req.items : []).slice(0, 80).map((x, i) => [month, doc, src, safe_(x.t, 100), String(x.c || '').replace(/^[=+\-@]+/, '').slice(0, 20000), hlAud_(x.aud), i + 1, by, at]).filter(r => r[3]);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = hlSheet_(ss);
+    if (sh.getLastRow() >= 2) {
+      const ids = sh.getRange(2, 2, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0]).trim());
+      for (let i = ids.length - 1; i >= 0; i--) if (ids[i] === doc) sh.deleteRow(i + 2);
+    }
+    if (items.length) {
+      const r0 = sh.getLastRow() + 1;
+      sh.getRange(r0, 5, items.length, 1).setNumberFormat('@');
+      sh.getRange(r0, 1, items.length, HL_HEAD.length).setValues(items);
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, hls: readHls_(ss, me, true) };
 }
 
 /* ---------- 關懷紀錄（電訪、家訪）----------
@@ -727,6 +849,7 @@ function authorize() {
   const r = readMeetings_();
   Logger.log('座談會：' + r.tabs.map(t => t.hq + t.month).join('、') + '，共 ' + r.list.length + ' 場');
   if (!sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().some(x => String(x[0]).trim() === '創價班試算表')) sh.appendRow(['創價班試算表', '']);
+  Logger.log('傳達事項資料夾：' + docFolder_().getName());
   const d = dutySheet_();
   try { Logger.log('行事曆同步：新增 ' + syncDutyCal_(true) + ' 場活動'); } catch (e) { Logger.log('行事曆同步失敗：' + e); }
   Logger.log('創價班執勤表：' + d.getParent().getName() + ' 的「創價班」分頁，近期 ' + readDuty_().length + ' 場');
