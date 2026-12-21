@@ -53,6 +53,7 @@ function handle_(req) {
   };
   // 只用你在登入名單上親手填的姓名去對名單；Google 帳號名字可以被本人改，不能拿來決定範圍
   const sheetName = pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '');
+  me.listedName = sheetName;
   if (!me.role && !me.hq && !me.br && !me.area && sheetName) {
     const m = rows.find(r => pick_(r, ['姓名']) === sheetName);
     if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
@@ -86,6 +87,7 @@ function handle_(req) {
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
   if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
   if (req.action === 'duty_save') return dutySave_(req, me);
+  if (req.action === 'meet_role') return meetRole_(ss, req, me, inScope);
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -207,7 +209,13 @@ function meetingsFor_(me, inScope) {
     return { error: String(e && e.message || e), list: [] };
   }
   // 跟名單一樣：區看全部、本部看本部、支部看支部、地區看地區
-  const list = all.list.filter(m => inScope(m));
+  const roles = readRoles_(SpreadsheetApp.getActiveSpreadsheet());
+  const monthOfHq = {};
+  (all.tabs || []).forEach(t => { monthOfHq[t.hq] = t.month; });
+  const list = all.list.filter(m => inScope(m)).map(m => {
+    const r = roles[roleKey_(monthOfHq[m.hq], m.hq, m.area, m.grp)] || {};
+    return Object.assign({}, m, { mc: m.mc || r.mc || '', relax: m.relax || r.relax || '' });
+  });
   return { tabs: all.tabs, list: list };
 }
 
@@ -232,7 +240,7 @@ function readMeetings_() {
     const find = (re, from) => head.findIndex((h, i) => i >= (from || 0) && re.test(h));
     const iBr = find(/支部/), iArea = find(/地區/), iGrp = find(/組別/), iWd = find(/星期/), iTime = find(/時間/);
     const iGuide = find(/指導/), iGosho = find(/御書/), iHost = find(/屋主/), iAddr = find(/地址/);
-    const iTel = find(/電話/, iAddr + 1), iNote = find(/備註/);
+    const iTel = find(/電話/, iAddr + 1), iNote = find(/備註/), iMc = find(/司儀/), iRelax = find(/輕鬆/);
     const days = {};
     (head.join(' ').match(/\d{1,2}\/\d{1,2}\([日一二三四五六]\)/g) || []).forEach(x => {
       const mm = x.match(/(\d{1,2})\/(\d{1,2})\((.)\)/);
@@ -267,12 +275,40 @@ function readMeetings_() {
         guideT: cell(r, iGuide), guide: cell(r, off(iGuide, 1)), guideTel: cell(r, off(iGuide, 2)),
         goshoT: cell(r, iGosho), gosho: cell(r, off(iGosho, 1)), goshoTel: cell(r, off(iGosho, 2)),
         host: cell(r, iHost), addr: cell(r, iAddr), tel: cell(r, iTel), note: cell(r, iNote),
+        mc: cell(r, iMc), relax: cell(r, iRelax),
         youth: isRed_(bg[r][iGrp])
       });
     }
   });
   return { tabs: tabs, list: list };
 }
+/* 座談會擔當（司儀、輕鬆時間）：座談會試算表有這兩欄就用表上的；沒有的話，幹部在網站填，存在這份名單試算表的「座談會擔當」分頁 */
+const ROLE_HEAD = ['月份', '本部', '地區', '組別', '司儀', '輕鬆時間', '最後修改'];
+function roleKey_(month, hq, area, grp) { return [month, norm_(hq), norm_(area), String(grp || '').trim()].join('|'); }
+function readRoles_(ss) {
+  const out = {};
+  readTab_(ss, '座談會擔當').forEach(r => { out[roleKey_(r['月份'], r['本部'], r['地區'], r['組別'])] = { mc: r['司儀'] || '', relax: r['輕鬆時間'] || '' }; });
+  return out;
+}
+function meetRole_(ss, req, me, inScope) {
+  const all = readMeetings_();
+  const m = all.list.find(x => norm_(x.hq) === norm_(req.hq) && norm_(x.area) === norm_(req.area) && x.grp === String(req.grp || '').trim());
+  if (!m || !inScope(m)) return { ok: false, error: 'no_permission' };
+  const tab = (all.tabs || []).find(t => t.hq === m.hq);
+  const month = tab ? tab.month : '';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    let sh = ss.getSheetByName('座談會擔當');
+    if (!sh) { sh = ss.insertSheet('座談會擔當'); sh.getRange(1, 1, 1, ROLE_HEAD.length).setValues([ROLE_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+    const vals = [month, m.hq, m.area, m.grp, safe_(req.mc, 40), safe_(req.relax, 40), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const data = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 4).getDisplayValues() : [];
+    const i = data.findIndex(r => roleKey_(r[0], r[1], r[2], r[3]) === roleKey_(month, m.hq, m.area, m.grp));
+    if (i >= 0) sh.getRange(i + 2, 1, 1, vals.length).setValues([vals]); else sh.appendRow(vals);
+    return { ok: true, mc: vals[4], relax: vals[5] };
+  } finally { lock.releaseLock(); }
+}
+
 function isRed_(hex) {
   const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (!m) return false;
@@ -301,7 +337,24 @@ function dutySheet_() {
     sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 3, 220);
     sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '內場人員，用、分開', '外場人員，用、分開', '', '']]).setFontColor('#98A2B3');
   }
+  const h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  if (DUTY_HEAD.slice(0, 9).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
+}
+
+/** 執勤日期：接受 2027-01-10、2027/1/10，也接受只寫 1/10（自動補成最近的那一年） */
+function dutyDate_(s) {
+  const full = dateOf_(s);
+  if (full) return full;
+  const m = String(s || '').match(/^\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})/);
+  if (!m) return '';
+  const now = new Date(), y0 = now.getFullYear();
+  let best = '';
+  [y0 - 1, y0, y0 + 1].forEach(y => {
+    const d = new Date(y, Number(m[1]) - 1, Number(m[2]));
+    if (!best && d - now > -120 * 864e5 && d - now < 245 * 864e5) best = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+  });
+  return best;
 }
 
 function readDuty_() {
@@ -312,7 +365,7 @@ function readDuty_() {
   return v.map((r, i) => {
     const o = { row: i + 2 };
     DUTY_KEYS.forEach((k, j) => { o[k] = String(r[j] || '').trim(); });
-    o.d = dateOf_(o.d);
+    o.d = dutyDate_(o.d);
     return o;
   }).filter(o => o.d && o.ev && o.d >= from && !/^（範例）/.test(o.ev)).sort((a, b) => (a.d + a.time).localeCompare(b.d + b.time)).slice(0, 60);
 }
@@ -328,8 +381,8 @@ function dutySave_(req, me) {
     const row = Number(req.row) || 0;
     let cur = null;
     if (row >= 2 && row <= sh.getLastRow()) cur = sh.getRange(row, 1, 1, DUTY_HEAD.length).getDisplayValues()[0];
-    if (row && (!cur || dateOf_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutySafe_() };
-    const isLead = cur && me.name && String(cur[5]).trim() === me.name;
+    if (row && (!cur || dutyDate_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutySafe_() };
+    const isLead = cur && me.listedName && String(cur[5]).trim() === me.listedName;
     if (me.scope !== '全區' && !isLead) return { ok: false, error: 'no_permission' };
     if (req.del) {
       if (!cur || me.scope !== '全區') return { ok: false, error: 'no_permission' };
