@@ -98,6 +98,7 @@ function handle_(req) {
   if (req.action === 'hl_save') return hlSave_(ss, req, me);
   if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
   if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -153,6 +154,12 @@ function docFolder_() {
   props.setProperty('docs_folder', f.getId());
   return f;
 }
+// 只碰「傳達事項」資料夾裡的檔案，表格被改成別的檔案ID也不會讀到或刪到雲端硬碟其他檔案
+function inDocFolder_(file) {
+  const id = docFolder_().getId(), it = file.getParents();
+  while (it.hasNext()) if (it.next().getId() === id) return true;
+  return false;
+}
 const docLv_ = lv => /區級/.test(lv) && !/地區/.test(lv) ? '區級以上' : '地區級以上';
 const docCanSee_ = (lv, me, lead) => docLv_(lv) === '區級以上' ? me.scope === '全區' : (me.scope === '全區' || lead);
 function readDocs_(ss, me, lead) {
@@ -183,7 +190,9 @@ function docUp_(ss, req, me) {
 function docGet_(ss, req, me, lead) {
   const d = readDocs_(ss, me, lead).find(x => x.id === String(req.id || ''));
   if (!d) return { ok: false, error: 'no_permission' };
-  const blob = DriveApp.getFileById(d.id).getBlob();
+  const file = DriveApp.getFileById(d.id);
+  if (!inDocFolder_(file)) return { ok: false, error: 'no_permission' };
+  const blob = file.getBlob();
   const bytes = blob.getBytes();
   if (bytes.length > DOC_MAX) return { ok: false, error: 'too_big' };
   return { ok: true, name: d.name, mime: blob.getContentType(), b64: Utilities.base64Encode(bytes) };
@@ -197,7 +206,7 @@ function docDel_(ss, req, me) {
     if (sh.getLastRow() >= 2) {
       const ids = sh.getRange(2, 5, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0]).trim());
       const i = ids.indexOf(String(req.id || ''));
-      if (i >= 0) { try { DriveApp.getFileById(ids[i]).setTrashed(true); } catch (e) {} sh.deleteRow(i + 2); }
+      if (i >= 0) { try { const f = DriveApp.getFileById(ids[i]); if (inDocFolder_(f)) f.setTrashed(true); } catch (e) {} sh.deleteRow(i + 2); }
     }
   } finally { lock.releaseLock(); }
   return { ok: true, docs: readDocs_(ss, me, true) };
