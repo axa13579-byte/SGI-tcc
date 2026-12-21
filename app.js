@@ -449,7 +449,14 @@ pages.attsum = () => {
 
 pages.students = () => {
   const st = pages.students.st || (pages.students.st = { t: '大學部' });
-  const ps = myPeople().filter(p => hasT(p, st.t));
+  const stem = st.t.replace(/部$/, '');
+  // 學生部職稱：職務裡有「大學部」之類的（例如 區大學部負責人），或人才單位括號裡的職務（例如 大學部(助理)）
+  const sRoles = p => {
+    const out = String(p.role || '').split(/[、,，]/).map(x => x.trim()).filter(x => x && x.includes(stem));
+    String(p.talent || '').split(/[、,，]/).forEach(x => { const m = x.match(/^(.*?)[（(]([^）)]+)[）)]/); if (m && m[1].includes(stem) && !/^(部員|班員|成員)$/.test(m[2].trim())) { const r0 = m[2].trim(), r = r0.includes(stem) ? r0 : st.t + r0; if (!out.some(o => o.includes(r))) out.push(r); } });
+    return out;
+  };
+  const ps = myPeople().filter(p => hasT(p, st.t) || sRoles(p).length).map(p => Object.assign({}, p, { sr: sRoles(p) })).sort((a, b) => (b.sr.length ? 1 : 0) - (a.sr.length ? 1 : 0));
   return `${head('home', '人才單位')}
   ${title('STUDENT DIVISION', '', '學生部', '基地', '學業和信心一起成長，大哥們陪你走。')}${gate()}
   <div class="tabs" style="grid-template-columns:repeat(4,minmax(0,1fr))">${['大學部', '研究生部', '高中部', '國中部'].map(t => `<button class="${st.t === t ? 'on' : ''}" data-st="${t}">${t}</button>`).join('')}</div>
@@ -459,7 +466,7 @@ pages.students = () => {
    <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !p.month).length}</span><div style="font-size:13px">待鼓勵</div></div></div>
   <section class="sec"><div class="sechead"><h2>活動提醒</h2></div><div class="card" style="color:var(--mute);font-size:14px">${st.t}的活動加進 Google 日曆後，標題寫上「${st.t}」，這裡就會自動列出來。</div></section>
   <section class="sec"><div class="sechead"><h2>2027 年度企畫</h2></div><div class="card" style="border:1.5px dashed #D0D5DD;box-shadow:none;background:transparent"><b>整年企畫內容待補上</b><p style="margin:4px 0 0;font-size:14px;color:var(--mute)">收到明年度企畫書後，這裡會列出${st.t}每個月的主題和重點活動。</p></div></section>
-  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
+  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
 };
 
 pages.sokaban = () => {
