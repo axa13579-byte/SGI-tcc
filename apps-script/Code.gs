@@ -44,15 +44,17 @@ function handle_(req) {
 
   const me = {
     email: email,
-    name: pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '') || who.name,
+    name: pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '') || safe_(who.name),
     role: pick_(u, ['職務']),
     scope: pick_(u, ['範圍', '層級']).replace(/^區$/, '全區'),
     hq: pick_(u, ['本部']),
     br: pick_(u, ['支部']),
     area: pick_(u, ['地區'])
   };
-  if (!me.role && !me.hq && !me.br && !me.area && me.name) {
-    const m = rows.find(r => pick_(r, ['姓名']) === me.name);
+  // 只用你在登入名單上親手填的姓名去對名單；Google 帳號名字可以被本人改，不能拿來決定範圍
+  const sheetName = pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '');
+  if (!me.role && !me.hq && !me.br && !me.area && sheetName) {
+    const m = rows.find(r => pick_(r, ['姓名']) === sheetName);
     if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
   }
   if (!me.scope) me.scope = me.area ? '地區' : me.br ? '支部' : me.hq ? '本部' : '全區';
@@ -146,7 +148,7 @@ function checkin_(ss, req, me, rows, inScope) {
       if (!p || !inScope(p)) { skipped++; return; }
       const k = key(p.name, p.area);
       if (it.on && !have[k]) {
-        const row = h.map(c => ({ '日期': d, '活動': ev, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': me.name || me.email, '登記時間': stamp })[c] ?? '');
+        const row = h.map(c => ({ '日期': d, '活動': ev, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': safe_(me.name) || me.email, '登記時間': stamp })[c] ?? '');
         add.push(row); have[k] = -1;
       } else if (!it.on && have[k] > 0) { del.push(have[k]); delete have[k]; }
     });
@@ -189,7 +191,7 @@ function markLogin_(ss, idx, name) {
     const cName = h.indexOf('姓名') + 1;
     if (cName && name) {
       const cur = String(sh.getRange(row, cName).getDisplayValue()).trim();
-      if (!cur || /^[（(]?你的名字[)）]?$/.test(cur)) sh.getRange(row, cName).setValue(name);
+      if (!cur || /^[（(]?你的名字[)）]?$/.test(cur)) sh.getRange(row, cName).setValue(safe_(name));
     }
     sh.getRange(row, cT).setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'));
     sh.getRange(row, cN).setValue((Number(sh.getRange(row, cN).getValue()) || 0) + 1);
@@ -216,6 +218,8 @@ function readTab_(ss, name) {
     return o;
   });
 }
+/** 去掉開頭的 = + - @，避免寫進試算表時被當成公式 */
+function safe_(s) { return String(s || '').trim().replace(/^[=+\-@\s]+/, '').slice(0, 60); }
 function pick_(o, keys) { for (const k of keys) if (o[k]) return String(o[k]).trim(); return ''; }
 function norm_(s) { return String(s || '').trim().replace(/(本部|支部|地區)$/, ''); }
 function monthOf_(s) {
