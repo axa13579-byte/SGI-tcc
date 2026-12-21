@@ -32,7 +32,7 @@ function doPost(e) {
 }
 
 function handle_(req) {
-  const email = verifyToken_(req.idToken);
+  const who = verifyToken_(req.idToken), email = who.email;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const users = readTab_(ss, '登入名單');
   const idx = users.findIndex(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
@@ -42,7 +42,7 @@ function handle_(req) {
 
   const me = {
     email: email,
-    name: pick_(u, ['姓名']),
+    name: pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '') || who.name,
     role: pick_(u, ['職務']),
     scope: pick_(u, ['範圍', '層級']).replace(/^區$/, '全區'),
     hq: pick_(u, ['本部']),
@@ -107,7 +107,7 @@ function verifyToken_(tok) {
   const cache = CacheService.getScriptCache();
   const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tok));
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit) return JSON.parse(hit);
   const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(tok), { muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('bad_token');
   const t = JSON.parse(res.getContentText());
@@ -115,9 +115,9 @@ function verifyToken_(tok) {
   if (['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) < 0) throw new Error('bad_issuer');
   if (String(t.email_verified) !== 'true') throw new Error('email_not_verified');
   if (Number(t.exp) * 1000 < Date.now()) throw new Error('expired');
-  const email = String(t.email).toLowerCase();
-  cache.put(key, email, Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000))));
-  return email;
+  const who = { email: String(t.email).toLowerCase(), name: String(t.name || '') };
+  cache.put(key, JSON.stringify(who), Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000))));
+  return who;
 }
 
 /** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
@@ -189,5 +189,5 @@ function setup() {
   });
   const me = Session.getEffectiveUser().getEmail();
   const login = ss.getSheetByName('登入名單');
-  if (me && login.getLastRow() === 1) login.appendRow([me, '（你的名字）', '區男子部長', '全區', '', '', '']);
+  if (me && login.getLastRow() === 1) login.appendRow([me, '', '區男子部長', '全區', '', '', '']);
 }
