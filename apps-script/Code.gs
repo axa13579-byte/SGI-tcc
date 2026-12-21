@@ -85,6 +85,7 @@ function handle_(req) {
 
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
   if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
+  if (req.action === 'duty_save') return dutySave_(req, me);
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -105,7 +106,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_() };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -279,6 +280,71 @@ function isRed_(hex) {
   return r > 180 && r - Math.max(g, b) > 30;
 }
 
+/* ---------- 創價班執勤表 ----------
+ * 分頁「創價班」：一場活動一列，日期近的排上面。負責人直接在試算表填，或區級在網站上新增、修改。
+ * 放在「設定」分頁「創價班試算表」那格的試算表裡；沒填就放在這份名單試算表。
+ */
+const DUTY_HEAD = ['日期', '時間', '活動', '地點', '集合時間', '負責人', '內場', '外場', '備註', '最後修改'];
+const DUTY_KEYS = ['d', 'time', 'ev', 'place', 'gather', 'lead', 'inner', 'outer', 'note'];
+
+function dutySheet_() {
+  const id = sheetId_(setting_('創價班試算表'));
+  const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('創價班');
+  if (!sh) {
+    sh = ss.insertSheet('創價班', 0);
+    sh.getRange(1, 1, 1, DUTY_HEAD.length).setValues([DUTY_HEAD]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.getRange('A:A').setNumberFormat('@');
+    sh.getRange('B:B').setNumberFormat('@');
+    sh.getRange('E:E').setNumberFormat('@');
+    sh.setColumnWidth(3, 200); sh.setColumnWidths(6, 3, 220);
+    sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '內場人員，用、分開', '外場人員，用、分開', '', '']]).setFontColor('#98A2B3');
+  }
+  return sh;
+}
+
+function readDuty_() {
+  const sh = dutySheet_();
+  if (sh.getLastRow() < 2) return [];
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, DUTY_HEAD.length).getDisplayValues();
+  const from = Utilities.formatDate(new Date(Date.now() - 864e5), TZ, 'yyyy-MM-dd');
+  return v.map((r, i) => {
+    const o = { row: i + 2 };
+    DUTY_KEYS.forEach((k, j) => { o[k] = String(r[j] || '').trim(); });
+    o.d = dateOf_(o.d);
+    return o;
+  }).filter(o => o.d && o.ev && o.d >= from && !/^（範例）/.test(o.ev)).sort((a, b) => (a.d + a.time).localeCompare(b.d + b.time)).slice(0, 60);
+}
+function dutySafe_() { try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+
+/** 網站新增或修改一場：全區的人都可以；負責人可以改自己那一場 */
+function dutySave_(req, me) {
+  const f = req.fields || {};
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = dutySheet_();
+    const row = Number(req.row) || 0;
+    let cur = null;
+    if (row >= 2 && row <= sh.getLastRow()) cur = sh.getRange(row, 1, 1, DUTY_HEAD.length).getDisplayValues()[0];
+    if (row && (!cur || dateOf_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutySafe_() };
+    const isLead = cur && me.name && String(cur[5]).trim() === me.name;
+    if (me.scope !== '全區' && !isLead) return { ok: false, error: 'no_permission' };
+    if (req.del) {
+      if (!cur || me.scope !== '全區') return { ok: false, error: 'no_permission' };
+      sh.deleteRow(row);
+      return { ok: true, duty: dutySafe_() };
+    }
+    const d = dateOf_(f.d), ev = safe_(f.ev, 80);
+    if (!d || !ev) return { ok: false, error: 'bad_event' };
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20), safe_(f.lead, 40), safe_(f.inner, 300), safe_(f.outer, 300), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
+    else sh.appendRow(vals);
+    return { ok: true, duty: dutySafe_() };
+  } finally { lock.releaseLock(); }
+}
+
 /** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
 function markLogin_(ss, idx) {
   const lock = LockService.getScriptLock();
@@ -316,7 +382,7 @@ function readTab_(ss, name) {
   });
 }
 /** 去掉開頭的 = + - @，避免寫進試算表時被當成公式 */
-function safe_(s) { return String(s || '').trim().replace(/^[=+\-@\s]+/, '').slice(0, 60); }
+function safe_(s, n) { return String(s || '').trim().replace(/^[=+\-@\s]+/, '').slice(0, n || 60); }
 function pick_(o, keys) { for (const k of keys) if (o[k]) return String(o[k]).trim(); return ''; }
 function norm_(s) { return String(s || '').trim().replace(/(本部|支部|地區)$/, ''); }
 function monthOf_(s) {
@@ -366,4 +432,7 @@ function authorize() {
   if (!setting_('座談會試算表')) { sh.appendRow(['座談會試算表', '']); Logger.log('請在「設定」分頁 B 欄貼上座談會試算表網址，再執行一次'); return; }
   const r = readMeetings_();
   Logger.log('座談會：' + r.tabs.map(t => t.hq + t.month).join('、') + '，共 ' + r.list.length + ' 場');
+  if (!sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().some(x => String(x[0]).trim() === '創價班試算表')) sh.appendRow(['創價班試算表', '']);
+  const d = dutySheet_();
+  Logger.log('創價班執勤表：' + d.getParent().getName() + ' 的「創價班」分頁，近期 ' + readDuty_().length + ' 場');
 }
