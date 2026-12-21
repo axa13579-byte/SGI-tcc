@@ -89,7 +89,7 @@ function applyLive(j) {
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
   auth.state = 'in'; auth.me = me; auth.err = '';
-  auth.meet = j.meetings; auth.duty = j.duty || null;
+  auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -217,19 +217,34 @@ pages.home = () => {
     </div></section>`;
 };
 
+const DUTY_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
+const dutyRolesHtml = x => { const sub = [x.sub1, x.sub2].filter(Boolean).join('、'); const r = [['場控', x.ctrl], ['司儀', x.emcee], ['音控', x.sound], ['副唱導', sub]]; return r.some(a => a[1]) ? `<div class="kv" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px">${r.map(([l, v]) => `<div>${l}<b>${esc(v || '—')}</b></div>`).join('')}</div>` : ''; };
+const evKey = s => String(s || '').replace(/[\s　]/g, '');
+const dutyFor = (d, t) => auth.duty && Array.isArray(auth.duty.list) ? auth.duty.list.find(x => x.d === d && evKey(x.ev) === evKey(t)) : null;
 pages.calendar = () => {
   const w = store.get('calW', 0);
-  const ranges = [0, 1].map(i => { const s = addD(wk0, i * 7), e = addD(s, 6); return { s, e, list: events.filter(x => x.d >= s && x.d <= e && inScopeEv(x)) }; });
+  const liveCal = live() && auth.cal && Array.isArray(auth.cal.list) && !auth.cal.error;
+  const evs = liveCal ? auth.cal.list.map(x => ({ d: parseD(x.d), ds: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: evHq(x.t) })) : events;
+  const ranges = [0, 1].map(i => { const s = addD(wk0, i * 7), e = addD(s, 6); return { s, e, list: evs.filter(x => x.d >= s && x.d <= e && (liveCal ? (x.hq === '全區' || !auth.me.hq || auth.me.hq === x.hq) : inScopeEv(x))) }; });
+  const isAdmin = live() && auth.me && auth.me.scope === '全區';
+  const roleBlock = e => {
+    if (!liveCal) return '';
+    const x = dutyFor(e.ds, e.t);
+    const canEdit = x ? (isAdmin || (auth.me && x.lead && x.lead === auth.me.name)) : isAdmin;
+    const crew = x ? [x.s1, x.s2, x.s3].filter(Boolean).join('、') : '';
+    const info = x ? `<div style="font-size:13px;margin-top:6px;line-height:1.7;display:block">負責人 <b style="display:inline;font-size:inherit">${esc(x.lead || '待排')}</b>${crew ? '・創價班 ' + esc(crew) : ''}${x.ctrl ? '・場控 ' + esc(x.ctrl) : ''}${x.emcee ? '・司儀 ' + esc(x.emcee) : ''}${x.sound ? '・音控 ' + esc(x.sound) : ''}${x.sub1 || x.sub2 ? '・副唱導 ' + esc([x.sub1, x.sub2].filter(Boolean).join('、')) : ''}${x.gather ? '・集合 ' + esc(x.gather) : ''}</div>` : '';
+    return info + (canEdit ? `<div><button class="chip" data-evfill="${esc(e.ds)}|${esc(e.t)}" style="font-size:13px;margin-top:6px;padding:0 12px">${x ? '修改擔當' : '填寫擔當'}</button></div>` : '');
+  };
   const cur = ranges[w];
   const calId = '34jkdej34f62eais296pgg2fuc@group.calendar.google.com';
   return `${head('home', '來自「台中中區男子部課表」Google 日曆')}
   ${title('THIS WEEK &amp; NEXT', '活動', '提醒', '', '只看這週和下週，日曆一改，這裡就跟著變。')}
   <div class="tabs" role="tablist" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ranges.map((r, i) => `<button role="tab" aria-selected="${i === w}" class="${i === w ? 'on' : ''}" data-calw="${i}">${i ? '下週' : '這週'}<small>${md(r.s)}–${md(r.e)}・${r.list.length} 個活動</small></button>`).join('')}</div>
-  <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}</span><b>${esc(e.t)}</b><span>${esc(e.s)}–${esc(e.e)}・${esc(e.p)}</span></div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
+  <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}</span><b>${esc(e.t)}</b><span>${e.s ? esc(e.s) + '–' + esc(e.e) : '整天'}${e.p ? '・' + esc(e.p) : ''}</span>${roleBlock(e)}</div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
   <div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     <a class="btn" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(calId)}">訂閱 Google 日曆</a>
     <a class="btn ghost" href="https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calId)}&ctz=Asia%2FTaipei">看完整行事曆</a></div>
-  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。活動資料為 ${esc(D.calendarFetched)} 從日曆抓下的版本，正式版會即時抓。</p>`;
+  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '活動每 10 分鐘從日曆更新（' + esc(auth.cal.at) + '）。擔當人員存在「創價班」分頁。' : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
 };
 
 pages.meetings = () => {
@@ -443,21 +458,22 @@ pages.sokaban = () => {
   const isAdmin = live() && auth.me && auth.me.scope === '全區';
   const me = live() && auth.me ? auth.me.name : '';
   const names = s => String(s || '').split(/[、,，\s]+/).filter(Boolean);
-  const list = liveDuty ? auth.duty.list.map(x => Object.assign({}, x, { date: parseD(x.d) })) : events.filter(e => e.d >= today).slice(0, 3).map(e => ({ date: e.d, d: '', time: e.s, ev: e.t, place: e.p, gather: '', lead: '', s1: '', s2: '', s3: '', note: '' }));
+  const list = liveDuty ? auth.duty.list.map(x => Object.assign({}, x, { date: parseD(x.d) })) : events.filter(e => e.d >= today).slice(0, 3).map(e => ({ date: e.d, d: '', time: e.s, ev: e.t, place: e.p, gather: '', lead: '', s1: '', s2: '', s3: '', ctrl: '', emcee: '', sound: '', sub1: '', sub2: '', note: '' }));
   const crew = x => [x.s1, x.s2, x.s3].flatMap(names);
-  const mine = me ? list.find(x => [x.lead, ...crew(x)].includes(me)) : null;
+  const mine = me ? list.find(x => [x.lead, ...crew(x), ...DUTY_ROLES.flatMap(([k]) => names(x[k]))].includes(me)) : null;
   const next = mine || (liveDuty ? null : list[0]);
-  const myRole = x => !me ? '' : x.lead === me ? '負責人' : crew(x).includes(me) ? '創價班' : '';
+  const myRole = x => !me ? '' : x.lead === me ? '負責人' : crew(x).includes(me) ? '創價班' : DUTY_ROLES.find(([k]) => names(x[k]).includes(me)) ? DUTY_ROLES.find(([k]) => names(x[k]).includes(me))[1].replace(/\d$/, '') : '';
   const canEdit = x => isAdmin || (me && x.lead === me);
   const field = (k, label, v, type, ph) => `<label style="display:block;font-size:13px;font-weight:700;margin-top:10px">${label}<input name="${k}" type="${type || 'text'}" value="${esc(v || '')}" placeholder="${esc(ph || '')}" style="display:block;width:100%;min-height:44px;border-radius:12px;border:1.5px solid #E4E7EC;padding:0 12px;margin-top:4px;font:inherit"></label>`;
   const form = x => `<form class="card" id="dutyForm" data-row="${x.row || ''}" style="margin:12px 0;border:2px solid var(--b)"><b>${x.row ? '修改這一場' : '新增場次'}</b>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px">${field('d', '日期', x.d, 'date')}${field('time', '時間', x.time, 'text', '19:30')}</div>
     ${field('ev', '活動', x.ev, 'text', '例如：中區本部幹部會')}
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px">${field('place', '地點', x.place)}${field('gather', '集合時間', x.gather, 'text', '空白＝自動（前30分，總會前1.5小時）')}</div>
-    ${field('lead', '負責人', x.lead)}<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px">${field('s1', '創價班1', x.s1)}${field('s2', '創價班2', x.s2)}${field('s3', '創價班3', x.s3)}</div>${field('note', '備註', x.note)}
+    ${field('lead', '負責人', x.lead)}<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px">${field('s1', '創價班1', x.s1)}${field('s2', '創價班2', x.s2)}${field('s3', '創價班3', x.s3)}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px">${DUTY_ROLES.map(([k, l]) => field(k, l, x[k])).join('')}</div>${field('note', '備註', x.note)}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn red" type="submit" style="flex:1">儲存</button><button class="btn ghost" type="button" id="dutyCancel">取消</button>${x.row && isAdmin ? `<button class="btn ghost" type="button" id="dutyDel" style="color:var(--r)">刪除</button>` : ''}</div></form>`;
   const card = (x, i) => st.edit && st.edit.row === x.row && x.row ? form(x) : `<div class="card" style="margin-bottom:12px;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1"><b>${esc(x.ev)}</b>${myRole(x) ? ` <span class="tag y">我是${myRole(x)}</span>` : ''}<div style="font-size:13px;color:var(--mute)">${md(x.date)}（${WK[x.date.getDay()]}）${esc(x.time)}${x.place ? '・' + esc(x.place) : ''}${x.gather ? '・集合 ' + esc(x.gather) : ''}</div></div>${liveDuty && canEdit(x) ? `<button class="chip" data-dedit="${x.row}" style="font-size:14px;padding:0 12px">修改</button>` : ''}</div>
-    <div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>
+    <div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>${dutyRolesHtml(x)}
     ${x.note ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">備註：${esc(x.note)}</div>` : ''}</div>`;
   return `<div class="dark" style="background:var(--ink);color:#fff;position:relative;overflow:hidden;padding-bottom:24px">${head('home', '人才單位')}<div class="ttl"><div class="eyebrow" style="color:var(--y)">SOKAHAN</div><h1 style="color:#fff">創價班</h1><p class="sub" style="color:#D0D5DD">守護會員，就是守護廣布的前線。</p></div></div>
   <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
@@ -544,6 +560,7 @@ app.addEventListener('click', e => {
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
   if (t.id === 'dutyAdd') { pages.sokaban.st.edit = { d: '', time: '', ev: '' }; return rerender(); }
+  if (d.evfill) { const [ds, ...rest] = d.evfill.split('|'); const tt = rest.join('|'); const x = dutyFor(ds, tt); const ev = (auth.cal && auth.cal.list || []).find(e => e.d === ds && e.t === tt) || {}; const sk = pages.sokaban.st || (pages.sokaban.st = { t: 0, edit: null }); sk.t = 0; sk.edit = x ? Object.assign({}, x) : { d: ds, time: ev.s || '', ev: tt, place: ev.p || '' }; location.hash = 'sokaban'; return; }
   if (d.dedit) { const x = auth.duty.list.find(r => String(r.row) === d.dedit); pages.sokaban.st.edit = x ? Object.assign({}, x) : null; return rerender(); }
   if (t.id === 'dutyCancel') { pages.sokaban.st.edit = null; return rerender(); }
   if (t.id === 'dutyDel') { if (confirm('確定刪除這一場？')) saveDuty(pages.sokaban.st.edit, null, true); return; }
