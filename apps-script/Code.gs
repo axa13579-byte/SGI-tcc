@@ -86,7 +86,7 @@ function handle_(req) {
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
   if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
 
-  markLogin_(ss, idx, me.name);
+  markLogin_(ss, idx);
   const people = rows.map(r => {
     const p = {
       name: pick_(r, ['姓名']),
@@ -178,7 +178,7 @@ function verifyToken_(tok) {
 }
 
 /** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
-function markLogin_(ss, idx, name) {
+function markLogin_(ss, idx) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return;
   try {
@@ -188,11 +188,6 @@ function markLogin_(ss, idx, name) {
     if (!cT) { cT = h.length + 1; sh.getRange(1, cT).setValue('最後登入').setFontWeight('bold'); h.push('最後登入'); }
     if (!cN) { cN = h.length + 1; sh.getRange(1, cN).setValue('登入次數').setFontWeight('bold'); }
     const row = idx + 2;
-    const cName = h.indexOf('姓名') + 1;
-    if (cName && name) {
-      const cur = String(sh.getRange(row, cName).getDisplayValue()).trim();
-      if (!cur || /^[（(]?你的名字[)）]?$/.test(cur)) sh.getRange(row, cName).setValue(safe_(name));
-    }
     sh.getRange(row, cT).setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'));
     sh.getRange(row, cN).setValue((Number(sh.getRange(row, cN).getValue()) || 0) + 1);
   } finally { lock.releaseLock(); }
