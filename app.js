@@ -89,7 +89,7 @@ function applyLive(j) {
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
   auth.state = 'in'; auth.me = me; auth.err = '';
-  auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null;
+  auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -137,6 +137,10 @@ const sameP = (r, name, area) => r.name === name && strip(r.area) === strip(area
 const recsOf = (name, area) => recs().filter(r => sameP(r, name, area)).sort((a, b) => b.d.localeCompare(a.d));
 const monthCnt = (p, area) => (p.month || 0) + recsOf(p.name, area).filter(r => r.d.startsWith(thisMonth())).length;
 const mdS = s => +s.slice(5, 7) + '/' + +s.slice(8, 10);
+// 關懷紀錄：登入後從試算表「關懷紀錄」來；這個月有紀錄就算已關心
+const caresOf = p => (auth.cares || []).filter(c => c.name === p.name && strip(c.area) === strip(p.area)).sort((a, b) => (b.d + b.at).localeCompare(a.d + a.at));
+const caredNow = p => { if (live() && auth.cares) { const m = thisMonthStr(); return caresOf(p).some(c => c.d.slice(0, 7) === m); } return !!store.get('cared', {})[p.name + p.area]; };
+const thisMonthStr = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const needCare = p => !p.leader && (live() ? !p.month && !p.prev : p.last > 14);
 const careTag = p => live() ? `<span class="tag r" style="display:inline-block;margin-top:4px">兩個月沒出席</span>` : `<span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span>`;
 const hasT = (p, t) => (p.talent || '').includes(t);
@@ -201,7 +205,7 @@ pages.home = () => {
   ${roleSelect()}
   ${upcoming ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${upcoming.d.getMonth() + 1} 月・週${WK[upcoming.d.getDay()]}</span><span class="num">${upcoming.d.getDate()}</span><span>${(() => { const n = Math.round((upcoming.d - today) / 864e5); return n === 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">NEXT・下一場</span><b style="font-size:17px;line-height:1.35">${esc(upcoming.t)}</b><span style="font-size:13px;color:var(--mute)">${esc(upcoming.s)} 開始・${esc(upcoming.p)}</span></div></a>` : ''}
-  ${(() => { const list = ppl.filter(needCare), done = store.get('cared', {}), cared = list.filter(p => done[p.name + p.area]).length, next = list.filter(p => !done[p.name + p.area]).slice(0, 3); return `<div class="duo">
+  ${(() => { const list = ppl.filter(needCare), cared = list.filter(caredNow).length, next = list.filter(p => !caredNow(p)).slice(0, 3); return `<div class="duo">
     <a class="tcare" href="#encourage"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
      <span class="tk">ENCOURAGE<b>鼓勵對象</b></span>
      <span class="tc-n"><span class="num">${list.length - cared}</span><small>位待關心</small></span>
@@ -332,20 +336,43 @@ pages.fire = () => {
 };
 
 pages.encourage = () => {
-  const done = store.get('cared', {});
-  const st = pages.encourage.st || (pages.encourage.st = { f: '待關心' });
-  const all = myPeople().filter(needCare).slice(0, live() ? 300 : 30);
-  const list = all.filter(p => st.f === '全部' || (st.f === '已關心') === !!done[p.name + p.area]);
-  const cnt = all.filter(p => done[p.name + p.area]).length;
+  const st = pages.encourage.st || (pages.encourage.st = { f: '待關心', hq: '', open: '', q: '' });
+  const ar = myAreas();
+  const hqOf = a => a.staff === 1 || !a.hq ? '區級' : strip(a.hq) + '本部';
+  const pool = live() ? myPeople() : myPeople().filter(needCare);
+  const isTarget = p => st.f === '全部' ? true : needCare(p);
+  const base = pool.filter(p => isTarget(p) && (!st.q || (p.name + (p.group || '') + (p.talent || '')).includes(st.q)));
+  const list = base.filter(p => st.f === '全部' || (st.f === '已關心') === caredNow(p));
+  const need = pool.filter(needCare), cnt = need.filter(caredNow).length;
+  const keys = [...new Set(ar.filter(a => a.people.length).map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : x.localeCompare(y, 'zh-Hant')));
+  const k = keys.includes(st.hq) ? st.hq : keys.find(x => x !== '區級' && list.some(p => hqOf(ar.find(a => a.name === p.area) || {}) === x)) || keys[0] || '';
+  st.hq = k;
+  const inK = ar.filter(a => hqOf(a) === k);
+  const brs = [...new Set(inK.map(a => a.staff ? '' : strip(a.br)))];
+  const KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
+  const pRow = p => {
+    const key = p.name + '|' + p.area, cs = live() && auth.cares ? caresOf(p) : [], last = cs[0], open = st.open === key, d = caredNow(p);
+    return `<div class="row" style="flex-wrap:wrap"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.group || '')}${p.talent ? '・' + esc(p.talent) : ''}${p.leader ? '・' + esc(p.role) : ''}</small>${needCare(p) ? careTag(p) : ''}${last ? `<small style="display:block;margin-top:4px;color:var(--ink)"><span class="tag b" style="font-size:11px">${esc(last.kind)}</span> ${md(parseD(last.d))} ${esc(last.text.slice(0, 40))}${last.text.length > 40 ? '…' : ''}<span style="color:var(--mute)">・${esc(last.by)}</span></small>` : ''}</div>
+      ${live() && auth.cares ? `<button class="chip ${d ? 'on' : ''}" data-copen="${esc(key)}" style="font-size:14px;padding:0 12px">${open ? '收起' : d ? '已關心・紀錄' : '寫紀錄'}${cs.length ? ' ' + cs.length : ''}</button>` : `<button class="chip ${d ? 'on' : ''}" data-care="${esc(p.name + p.area)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>`}${telOf(p)}
+      ${open ? `<div style="flex-basis:100%;margin-top:10px"><form class="careForm" data-name="${esc(p.name)}" data-area="${esc(p.area)}" style="display:grid;gap:8px;background:#F6F7FB;border-radius:14px;padding:12px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${KINDS.map((x, i) => `<label class="chip" style="font-size:14px;padding:0 12px;cursor:pointer"><input type="radio" name="kind" value="${x}" ${i === 0 ? 'checked' : ''} style="margin-right:4px">${x}</label>`).join('')}<input type="date" name="d" value="${ymd(today)}" style="margin-left:auto;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit"></div>
+        <textarea name="text" rows="3" maxlength="1000" placeholder="聊了什麼？近況、心情、需要的協助、下次約定…" style="width:100%;border-radius:12px;border:1.5px solid #E4E7EC;padding:10px;font:inherit;resize:vertical"></textarea>
+        <button class="btn red" type="submit">儲存紀錄</button></form>
+        ${cs.length ? `<div style="margin-top:10px;display:grid;gap:8px">${cs.slice(0, 20).map(c => `<div style="border-left:4px solid var(--b);padding:2px 0 2px 10px;font-size:14px"><div style="font-size:12px;color:var(--mute)"><span class="tag b" style="font-size:11px">${esc(c.kind)}</span> ${esc(c.d)}・${esc(c.by)}${(auth.me && (auth.me.scope === '全區' || c.by === auth.me.name)) ? ` <button class="chip" data-cdel="${c.row}|${esc(c.name)}|${esc(c.at)}" style="font-size:12px;min-height:28px;padding:0 8px;margin-left:6px">刪除</button>` : ''}</div><div style="white-space:pre-wrap">${esc(c.text) || '<span style="color:var(--soft)">（沒寫內容）</span>'}</div></div>`).join('')}</div>` : '<p class="note" style="margin:8px 0 0">還沒有紀錄。</p>'}</div>` : ''}</div>`;
+  };
+  const areaBlock = a => { const ps = list.filter(p => p.area === a.name && (a.br ? strip(p.br) === strip(a.br) : true)); if (!ps.length) return ''; const n = ps.filter(p => needCare(p) && !caredNow(p)).length;
+    return `<details class="ar card" data-earea="${esc(a.name)}" style="margin:10px 0 0;padding:0" ${(st.ao || {})[a.name] === 0 ? '' : st.q || list.length <= 30 || (st.ao || {})[a.name] || ps.some(p => st.open === p.name + '|' + p.area) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:16px">${esc(aName(a.name))}</b></span><span class="tag ${n ? 'r' : 'b'}">${n ? n + ' 位待關心' : ps.length + ' 人'}</span></summary><div class="list" style="box-shadow:none;border-radius:0">${ps.map(pRow).join('')}</div></details>`; };
   return `${head('home', role.title)}
   ${title('ENCOURAGE', '我的', '鼓勵對象', '', '一通電話、一句問候，就是最大的力量。')}${gate()}
   <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${all.length}</span><div style="font-size:13px">要關心</div></div>
-   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${cnt}</span><div style="font-size:13px">已關心</div></div>
-   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${all.length - cnt}</span><div style="font-size:13px">待關心</div></div></div>
-  <div class="chips" style="padding:16px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
-  <div class="list" style="margin:14px 20px 0">${list.map(p => { const k = p.name + p.area, d = !!done[k]; return `<div class="row"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}${p.talent ? '・' + esc(p.talent) : ''}</small>${careTag(p)}</div><button class="chip ${d ? 'on' : ''}" data-care="${esc(k)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>${telOf(p)}</div>`; }).join('') || '<p style="padding:16px;margin:0">這裡沒有人，太棒了！</p>'}</div>
-  <p class="note">${live() ? '列出這個月和上個月都沒有出席紀錄的部員（依試算表「出席」分頁）。名單只有登入的幹部看得到自己的範圍。' : '名字和電話是示範資料。正式版會依學會會員系統匯出的名單和出席紀錄，自動列出兩週以上沒來的人，只有你和上一層幹部看得到。'}</p>`;
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${need.length}</span><div style="font-size:13px">要關心</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${cnt}</span><div style="font-size:13px">本月已關心</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${need.length - cnt}</span><div style="font-size:13px">待關心</div></div></div>
+  ${keys.length > 1 ? `<div class="tabs" style="grid-template-columns:repeat(${keys.length},minmax(0,1fr));margin-top:16px">${keys.map(x => `<button class="${x === k ? 'on' : ''}" data-ehq="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
+  <div style="padding:14px 20px 0"><input class="search" id="eq" value="${esc(st.q)}" placeholder="搜尋名字、組別" aria-label="搜尋" style="margin:0"></div>
+  <div class="chips" style="padding:12px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
+  <div style="margin:4px 20px 0">${brs.map(b => { const as = inK.filter(a => (a.staff ? '' : strip(a.br)) === b); const html = as.map(areaBlock).join(''); return html ? `<h3 class="grp" style="margin:18px 0 4px">${b ? esc(b) + '支部' : esc(k === '區級' ? '區幹部' : k + '幹部')}</h3>${html}` : ''; }).join('') || '<p class="card" style="margin-top:12px;color:var(--mute)">這裡沒有符合的人。</p>'}</div>
+  <p class="note">${live() ? '「待關心」是這個月和上個月都沒有出席的部員；「全部」可以替任何人寫紀錄。紀錄存在試算表「關懷紀錄」分頁，只有範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）看得到；自己寫的可以刪除。這個月寫過紀錄就算已關心。' : '名字和電話是示範資料。登入後可以寫電訪、家訪紀錄。'}</p>`;
 };
 
 pages.roster = () => {
@@ -680,6 +707,9 @@ app.addEventListener('click', e => {
   if (t.id === 'redeal') { const s = pages.fire.st; s.hand = deal(s.t); s.pick = -1; render(); return scrollTo(0, 0); }
   if (t.id === 'copyq') { const s = pages.fire.st, q = s.hand[s.pick]; if (!q) return; navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
   if (d.ef) { pages.encourage.st.f = d.ef; return rerender(); }
+  if (d.ehq) { pages.encourage.st.hq = d.ehq; return rerender(); }
+  if (d.copen) { const st = pages.encourage.st; st.open = st.open === d.copen ? '' : d.copen; return rerender(); }
+  if (d.cdel) { const [row, name, ...at] = d.cdel.split('|'); if (confirm('確定刪除這筆紀錄？')) careApi({ action: 'care_del', row: +row, name, at: at.join('|') }, '已刪除'); return; }
   if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.del) { store.set('docs', store.get('docs', []).filter(x => x.id !== d.del)); toast('已刪除'); return rerender(); }
@@ -709,8 +739,8 @@ app.addEventListener('change', e => {
 });
 app.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'mq' || t.id === 'rq') {
-    const st = t.id === 'mq' ? pages.meetings.st : pages.roster.st; st.q = t.value;
+  if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq') {
+    const st = t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : pages.roster.st; st.q = t.value;
     const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
   }
 });
@@ -718,7 +748,7 @@ let picked = [];
 function showPicked() { const f = document.getElementById('upFile'); picked = f ? [...f.files] : picked; const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); }
 app.addEventListener('dragover', e => { if (e.target.closest('#drop')) e.preventDefault(); });
 app.addEventListener('drop', e => { if (!e.target.closest('#drop')) return; e.preventDefault(); picked = [...e.dataTransfer.files]; const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); });
-app.addEventListener('toggle', e => { const el = e.target; if (el.dataset && el.dataset.grp && pages.attend.st) pages.attend.st.open[el.dataset.grp] = el.open ? 1 : 0; }, true);
+app.addEventListener('toggle', e => { const el = e.target; if (el.dataset && el.dataset.earea && pages.encourage.st) { const st = pages.encourage.st; st.ao = st.ao || {}; st.ao[el.dataset.earea] = el.open ? 1 : 0; } if (el.dataset && el.dataset.grp && pages.attend.st) pages.attend.st.open[el.dataset.grp] = el.open ? 1 : 0; }, true);
 /* 示範版：第一次打開時，替最近已辦過的活動放幾筆範例點名，統整表才看得出樣子 */
 if (!LIVE && store.get('recs', null) === null) {
   const seed = [];
@@ -794,6 +824,15 @@ async function saveEvRole(d, ev, fields) {
     pages.calendar.st.open = ''; toast('已存好'); rerender();
   } catch (e) { toast('網路有問題，沒存到'); }
 }
+async function careApi(body, okMsg) {
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
+    const j = await r.json();
+    if (Array.isArray(j.cares)) { auth.cares = j.cares; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.cares = j.cares; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
+    if (!j.ok) { toast(j.error === 'no_permission' ? '你的範圍沒有這個人，或這筆不是你寫的' : j.error === 'changed' ? '紀錄剛被更新，已重新整理' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）'); return rerender(); }
+    toast(okMsg); rerender();
+  } catch (e) { toast('網路有問題，沒存到'); }
+}
 async function saveDuty(was, fields, del) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'duty_save', row: was && was.row || 0, was: was && was.row ? { d: was.d, ev: was.ev } : null, fields, del: !!del }) });
@@ -813,6 +852,13 @@ app.addEventListener('submit', e => {
     e.preventDefault();
     const [d, ...rest] = e.target.dataset.key.split('|');
     return saveEvRole(d, rest.join('|'), Object.fromEntries(new FormData(e.target)));
+  }
+  if (e.target.classList && e.target.classList.contains('careForm')) {
+    e.preventDefault();
+    const f = e.target, fd = Object.fromEntries(new FormData(f));
+    if (!fd.text.trim() && !confirm('沒寫內容，只記下有' + fd.kind + '？')) return;
+    pages.encourage.st.open = '';
+    return careApi({ action: 'care_add', name: f.dataset.name, area: f.dataset.area, kind: fd.kind, d: fd.d, text: fd.text }, '紀錄已存好');
   }
   if (e.target.id === 'dutyForm') {
     e.preventDefault();

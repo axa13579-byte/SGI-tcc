@@ -89,6 +89,8 @@ function handle_(req) {
   if (req.action === 'duty_save') return dutySave_(req, me);
   if (req.action === 'meet_role') return meetRole_(ss, req, me, inScope);
   if (req.action === 'ev_role') return evRoleSave_(ss, req, me);
+  if (req.action === 'care_add') return careAdd_(ss, req, me, rows, inScope);
+  if (req.action === 'care_del') return careDel_(ss, req, me, inScope);
 
   markLogin_(ss, idx);
   const people = rows.map(r => {
@@ -109,7 +111,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: readCares_(ss, inScope) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -127,6 +129,63 @@ function readRecs_(ss, inScope) {
  * 網站在某場活動打勾／取消打勾。req = { action:'checkin', d:'2026-12-28', ev:'四部區會', items:[{ name, area, on }] }
  * 只能登記自己範圍內、名單上有的人。
  */
+/* ---------- 關懷紀錄（電訪、家訪）----------
+ * 分頁「關懷紀錄」：一次電訪或家訪一列。
+ * 看得到的人：範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）。
+ * 刪除：寫的人自己，或區級。
+ */
+const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間'];
+const CARE_KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
+function careSheet_(ss) {
+  let sh = ss.getSheetByName('關懷紀錄');
+  if (!sh) {
+    sh = ss.insertSheet('關懷紀錄');
+    sh.getRange(1, 1, 1, CARE_HEAD.length).setValues([CARE_HEAD]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
+    sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(7, 360);
+  }
+  return sh;
+}
+function readCares_(ss, inScope) {
+  try {
+    const sh = ss.getSheetByName('關懷紀錄');
+    if (!sh || sh.getLastRow() < 2) return [];
+    const from = Utilities.formatDate(new Date(Date.now() - 180 * 864e5), TZ, 'yyyy-MM-dd');
+    return sh.getRange(2, 1, sh.getLastRow() - 1, CARE_HEAD.length).getDisplayValues().map((r, i) => ({
+      row: i + 2, d: dateOf_(r[0]), name: String(r[1]).trim(), hq: String(r[2]).trim(), br: String(r[3]).trim(), area: String(r[4]).trim(),
+      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim()
+    })).filter(c => c.d && c.name && c.d >= from && inScope(c)).slice(-3000);
+  } catch (e) { return []; }
+}
+function careAdd_(ss, req, me, rows, inScope) {
+  const name = String(req.name || '').trim();
+  const r = rows.find(x => pick_(x, ['姓名']) === name && norm_(pick_(x, ['地區'])) === norm_(req.area || ''));
+  const p = r ? { name: name, hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) } : null;
+  if (!p || !inScope(p)) return { ok: false, error: 'no_permission' };
+  const d = dateOf_(req.d) || Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  const kind = CARE_KINDS.indexOf(req.kind) >= 0 ? req.kind : '其他';
+  const text = safe_(String(req.text || '').replace(/\r/g, ''), 1000);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName || me.name) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
+  } finally { lock.releaseLock(); }
+  return { ok: true, cares: readCares_(ss, inScope) };
+}
+function careDel_(ss, req, me, inScope) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = ss.getSheetByName('關懷紀錄'), row = Number(req.row) || 0;
+    if (!sh || row < 2 || row > sh.getLastRow()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
+    const r = sh.getRange(row, 1, 1, CARE_HEAD.length).getDisplayValues()[0];
+    if (String(r[1]).trim() !== String(req.name || '').trim() || String(r[8]).trim() !== String(req.at || '').trim()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
+    const mine = String(r[7]).trim() === (safe_(me.listedName || me.name) || me.email);
+    if (!(me.scope === '全區' || mine) || !inScope({ hq: r[2], br: r[3], area: r[4] })) return { ok: false, error: 'no_permission' };
+    sh.deleteRow(row);
+  } finally { lock.releaseLock(); }
+  return { ok: true, cares: readCares_(ss, inScope) };
+}
+
 function checkin_(ss, req, me, rows, inScope) {
   const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100).replace(/^[=+\-@\s]+/, '');
   if (!d || !ev) return { ok: false, error: 'bad_event' };
