@@ -342,8 +342,9 @@ function dutySheet_() {
   if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) {
     // 要換欄位：先拿鎖再重讀一次，避免兩個人同時登入換兩次
     const lock = LockService.getScriptLock();
-    lock.waitLock(20000);
-    try { h = migrateDuty_(sh); } finally { lock.releaseLock(); }
+    const mine = !lock.hasLock();
+    if (mine) lock.waitLock(20000);
+    try { h = migrateDuty_(sh); } finally { if (mine) lock.releaseLock(); }
   }
   if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
