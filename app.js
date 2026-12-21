@@ -578,11 +578,27 @@ const orgChart = () => {
   const inner = hqs.map(hqNode).join('');
   const tree = top.length || hqs.length > 1 ? `<ul><li>${oNode('台中中區', '男子部', 'var(--ink)', top)}${inner ? `<ul>${inner}</ul>` : ''}</li></ul>` : `<ul>${inner}</ul>`;
   const z = pages.org.st.z || 1;
-  return `<div class="ozoom"><button class="chip" data-oz="-1" aria-label="縮小">－</button><span>${Math.round(z * 100)}%</span><button class="chip" data-oz="1" aria-label="放大">＋</button><small>左右滑動看整張圖</small></div>
-  <div class="owrap"><div class="otree" style="zoom:${z}">${tree}</div></div>`;
+  return `<div class="ozoom"><button class="chip" data-oz="-1" aria-label="縮小">－</button><span id="ozPct">${Math.round(z * 100)}%</span><button class="chip" data-oz="1" aria-label="放大">＋</button><button class="chip" data-oz="fit" style="font-size:14px;padding:0 12px;min-width:0">整張</button><small>按住拖曳或左右滑動</small></div>
+  <div class="owrap" id="owrap"><div class="otree" style="zoom:${z}">${tree}</div></div>`;
 };
 
-pages.org = () => { const st = pages.org.st || (pages.org.st = { t: 0, z: 1 }); if (st.t > 1) st.t = 0; const tabs = `<div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr))">${['組織圖', '幹部清單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-ot="${i}">${t}</button>`).join('')}</div>`; return st.t === 0 ? `${head('home', '組織層級')}
+// 組織圖：第一次打開或按「整張」時自動縮到剛好放得下；可以按住拖曳
+function orgAfter() {
+  const w = document.getElementById('owrap'); if (!w) return;
+  const st = pages.org.st, t = w.firstElementChild;
+  if (!st.z || st.fit) {
+    st.fit = 0; t.style.zoom = 1;
+    const nat = t.scrollWidth, avail = w.clientWidth - 8;
+    st.z = Math.max(0.3, Math.min(1, Math.floor(avail / nat * 100) / 100));
+    t.style.zoom = st.z; const pct = document.getElementById('ozPct'); if (pct) pct.textContent = Math.round(st.z * 100) + '%';
+  }
+  w.scrollLeft = Math.max(0, (w.scrollWidth - w.clientWidth) / 2);
+  let sx = 0, sy = 0, sl = 0, st0 = 0, drag = false;
+  w.onpointerdown = e => { if (e.pointerType !== 'mouse' || e.button !== 0) return; drag = true; sx = e.clientX; sy = e.clientY; sl = w.scrollLeft; st0 = document.scrollingElement.scrollTop; w.classList.add('drag'); };
+  w.onpointermove = e => { if (!drag) return; w.scrollLeft = sl - (e.clientX - sx); document.scrollingElement.scrollTop = st0 - (e.clientY - sy); };
+  w.onpointerup = w.onpointerleave = () => { drag = false; w.classList.remove('drag'); };
+}
+pages.org = () => { const st = pages.org.st || (pages.org.st = { t: 0, z: 0 }); if (st.t > 1) st.t = 0; const tabs = `<div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr))">${['組織圖', '幹部清單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-ot="${i}">${t}</button>`).join('')}</div>`; return st.t === 0 ? `${head('home', '組織層級')}
   ${title('ORGANIZATION', '組織', '圖', '', live() ? '照你的範圍畫出組織圖：每個人名下面是組織職務和人才單位。' : '示範資料：登入後會照你的範圍畫出真實幹部。')}${gate()}
   ${tabs}${orgChart()}
   <p class="note">全部從名單試算表的「名單」分頁自動畫：要改組織圖，只要改名單上那個人的本部、支部、地區、職務或人才單位，網站就跟著變。</p>` : `${head('home', '組織層級')}
@@ -627,6 +643,7 @@ function render() {
   const r = (location.hash || '#home').slice(1);
   const p = pages[r] ? r : 'home';
   app.innerHTML = pages[p]();
+  if (p === 'org') orgAfter();
   mountBtn();
   const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
   document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
@@ -670,7 +687,7 @@ app.addEventListener('click', e => {
   if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
   if (d.ot) { pages.org.st.t = +d.ot; return rerender(); }
-  if (d.oz) { const st = pages.org.st; st.z = Math.max(0.4, Math.min(1.4, Math.round(((st.z || 1) + 0.15 * d.oz) * 100) / 100)); return rerender(); }
+  if (d.oz) { const st = pages.org.st; if (d.oz === 'fit') { st.z = 0; st.fit = 1; } else st.z = Math.max(0.3, Math.min(1.4, Math.round(((st.z || 1) + 0.15 * d.oz) * 100) / 100)); return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
   if (t.id === 'dutyAdd') { pages.sokaban.st.edit = { d: '', time: '', ev: '' }; return rerender(); }
   if (d.evfill) { pages.calendar.st.open = d.evfill; return rerender(); }
