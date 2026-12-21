@@ -89,6 +89,7 @@ function applyLive(j) {
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
   auth.state = 'in'; auth.me = me; auth.err = '';
+  auth.meet = j.meetings;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -117,7 +118,7 @@ async function signIn(token) {
       auth.err = j.error === 'not_allowed' ? `${j.email} 還沒加進登入名單，請找區幹部幫你加。` : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : '登入失敗（' + j.error + '），請再試一次。';
     } else {
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
-      applyLive(j); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); toast('歡迎，' + (j.me.name || j.me.email));
+      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); toast('歡迎，' + (j.me.name || j.me.email));
     }
   } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請稍後再試。'; }
   rerender();
@@ -160,6 +161,18 @@ const meetings = D.meetings.map(x => {
   const wd = WK.indexOf(x[3]);
   return { br: x[0], area: x[1], grp: x[2], wd, time: x[4], host: x[5], addr: x[6], tel: x[7], guide: x[8], gosho: x[9], guideT: x[10], goshoT: x[11], youth: D.youth.includes(x[2]), date: wd >= 0 ? addD(MEET_START, wd) : null };
 });
+
+/* 登入後改用座談會試算表的資料 */
+var meetMeta = { tabs: [], err: '' };
+function applyMeetings(mt) {
+  if (!mt || !Array.isArray(mt.list)) return;
+  meetMeta.tabs = mt.tabs || []; meetMeta.err = mt.error || '';
+  if (mt.error && !mt.list.length) return;
+  meetings.length = 0;
+  mt.list.forEach(m => { const date = m.date ? parseD(m.date) : null; meetings.push(Object.assign({}, m, { date, wd: date ? date.getDay() : -1, wdText: m.wd })); });
+}
+
+if (auth.meet) applyMeetings(auth.meet);
 
 /* ---------- 共用 ---------- */
 const head = (back, crumb) => `${STRIPES}<div class="top"><a class="back" href="#${back}" aria-label="返回"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></a><span>${esc(crumb)}</span></div>`;
@@ -221,29 +234,34 @@ pages.calendar = () => {
 
 pages.meetings = () => {
   const st = pages.meetings.st || (pages.meetings.st = { f: '全部', q: '', open: '' });
-  const scoped = meetings.filter(m => role.lvl === 0 || myAreas().some(a => a.name === m.area));
+  const scoped = live() ? meetings : meetings.filter(m => role.lvl === 0 || myAreas().some(a => a.name === m.area));
   const base = scoped.length ? scoped : meetings;
   const brs = [...new Set(base.map(m => m.br))];
   const q = st.q.trim();
   const rows = base.filter(m => (st.f === '全部' || (st.f === '青年主打場' ? m.youth : m.br === st.f)) && (!q || [m.grp, m.area, m.br, m.host].join(' ').includes(q)));
-  const days = [0, 1, 2, 3, 4, 5, 6].map(i => ({ i, list: rows.filter(m => m.wd === i).sort((a, b) => a.time.localeCompare(b.time)) })).filter(d => d.list.length);
-  const noTime = rows.filter(m => m.wd < 0);
-  const my = role.area ? meetings.find(m => m.area === role.area) : null;
+  const dkey = d => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const days = [...new Set(rows.filter(m => m.date).map(m => dkey(m.date)))].sort((a, b) => a - b).map(k => { const list = rows.filter(m => m.date && dkey(m.date) === k).sort((a, b) => a.time.localeCompare(b.time)); return { date: list[0].date, i: list[0].date.getDay(), list }; });
+  const noTime = rows.filter(m => !m.date);
+  const myArea = live() ? strip(auth.me.area) : role.area;
+  const my = myArea ? meetings.find(m => strip(m.area) === myArea) : null;
+  const range = (() => { const ds = meetings.filter(m => m.date).map(m => m.date).sort((a, b) => a - b); return ds.length ? md(ds[0]) + '（' + WK[ds[0].getDay()] + '）～' + md(ds[ds.length - 1]) + '（' + WK[ds[ds.length - 1].getDay()] + '）' : ''; })();
+  const crumb = live() && meetMeta.tabs.length ? meetMeta.tabs.map(t => t.hq).join('、') + '・' + meetMeta.tabs[0].month.replace('.', ' 年 ').replace(/ 0?(\d+)$/, ' $1') + ' 月' : '中清本部・2027 年 1 月';
   const row = m => {
     const o = st.open === m.grp;
-    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(m.grp)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
-    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + m.guideT : '待安排')}</b></div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + m.goshoT : '待安排')}</b></div></div>
+    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(m.grp)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
+    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div>${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
       <p style="margin:10px 0 4px;font-size:14px">屋主 <b>${esc(m.host || '—')}</b></p>
       ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
-      ${m.tel ? `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(m.tel.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(m.tel)}</a></div>` : ''}</div>` : ''}</div>`;
+      ${m.tel ? m.tel.split(/\s+/).filter(Boolean).map(t => `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(t.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(t)}</a></div>`).join('') : ''}</div>` : ''}</div>`;
   };
-  return `${head('home', '中清本部・2027 年 1 月')}
-  ${title('ZADANKAI WEEK', '', '座談會', '週', `1/17（日）～1/23（六），共 ${meetings.length} 場`)}
+  return `${head('home', crumb)}
+  ${title('ZADANKAI WEEK', '', '座談會', '週', `${range ? range + '，' : ''}共 ${meetings.length} 場`)}
+  ${live() && meetMeta.err ? `<p class="note" style="color:var(--r)">讀不到座談會試算表（${esc(meetMeta.err)}），先顯示上次的資料。</p>` : ''}
   ${my ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(my.area)}地區</span><div style="font-size:24px;font-weight:900">${esc(my.grp)}組 <span style="font-size:15px;font-weight:500">${my.date ? md(my.date) + '（' + WK[my.wd] + '）' : ''} ${esc(my.time)}</span></div><div style="font-size:14px;margin-top:6px">屋主 ${esc(my.host)}・${esc(my.addr)}</div></div>` : ''}
   <button class="banner" data-f="青年主打場"><span class="tag y">青年主打</span>本週 ${meetings.filter(m => m.youth).length} 場，一起去衝！<span style="margin-left:auto;color:var(--y);font-size:14px">只看這些 →</span></button>
   <div style="padding:14px 20px 0"><input class="search" id="mq" type="search" placeholder="搜尋組別、地區或屋主" value="${esc(st.q)}" aria-label="搜尋座談會"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '青年主打場', ...brs].map(c => `<button class="chip ${c === '青年主打場' ? 'hot' : ''} ${st.f === c ? 'on' : ''}" data-f="${esc(c)}">${c === '全部' || c === '青年主打場' ? c : esc(c) + '支部'}</button>`).join('')}</div>
-  <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(addD(MEET_START, d.i))}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
+  <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(d.date)}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
   ${noTime.length ? `<section class="sec"><div class="sechead"><h2>時間未定</h2></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
   ${rows.length ? '' : '<p class="note">找不到符合的場次。</p>'}
   <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。指導幹部和御書講師填進試算表後，這裡會自動出現。</p>`;

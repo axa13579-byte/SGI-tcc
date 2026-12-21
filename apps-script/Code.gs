@@ -105,7 +105,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -175,6 +175,106 @@ function verifyToken_(tok) {
   const who = { email: String(t.email).toLowerCase(), name: String(t.name || '') };
   cache.put(key, JSON.stringify(who), Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000))));
   return who;
+}
+
+/* ---------- 座談會表 ----------
+ * 讀座談會試算表裡每個本部「最新月份」的分頁（分頁名稱像「中清本部2027.01」）。
+ * 指導幹部、御書講師、屋主、地址、電話直接在那份試算表改，網站下次登入就是新的。
+ * 組別儲存格塗紅色＝青年主打場。結果暫存 5 分鐘。
+ * 座談會試算表的網址放在這份試算表的「設定」分頁：A 欄「座談會試算表」、B 欄貼網址。
+ * （網址不寫在程式裡，因為程式放在公開的 GitHub 上。）
+ */
+function setting_(key) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定');
+  if (!sh || sh.getLastRow() < 1) return '';
+  const row = sh.getRange(1, 1, sh.getLastRow(), 2).getDisplayValues().find(r => String(r[0]).trim() === key);
+  return row ? String(row[1]).trim() : '';
+}
+function sheetId_(urlOrId) {
+  const m = String(urlOrId || '').match(/\/d\/([\w-]{20,})/) || String(urlOrId || '').match(/^([\w-]{20,})$/);
+  return m ? m[1] : '';
+}
+
+function meetingsFor_(me) {
+  let all;
+  try {
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get('meetings_v1');
+    if (hit) all = JSON.parse(hit);
+    else { all = readMeetings_(); try { cache.put('meetings_v1', JSON.stringify(all), 300); } catch (e) {} }
+  } catch (e) {
+    return { error: String(e && e.message || e), list: [] };
+  }
+  const list = me.scope === '全區' ? all.list : all.list.filter(m => norm_(m.hq) === norm_(me.hq) || (!me.hq && (norm_(m.br) === norm_(me.br) || norm_(m.area) === norm_(me.area))));
+  return { tabs: all.tabs, list: list };
+}
+
+function readMeetings_() {
+  const id = sheetId_(setting_('座談會試算表'));
+  if (!id) throw new Error('「設定」分頁還沒填座談會試算表網址');
+  const ss = SpreadsheetApp.openById(id);
+  const latest = {};
+  ss.getSheets().forEach(sh => {
+    const m = sh.getName().trim().match(/^(.+?本部)\s*(\d{4})\D(\d{1,2})/);
+    if (!m) return;
+    const key = Number(m[2]) * 100 + Number(m[3]);
+    if (!latest[m[1]] || latest[m[1]].key < key) latest[m[1]] = { key: key, sh: sh, y: Number(m[2]), mo: Number(m[3]) };
+  });
+  const list = [], tabs = [];
+  Object.keys(latest).forEach(hq => {
+    const t = latest[hq], rng = t.sh.getDataRange(), v = rng.getDisplayValues(), bg = rng.getBackgrounds();
+    let hr = v.findIndex(r => r.some(c => /組\s*別/.test(c)));
+    if (hr < 0) return;
+    const sub = v[hr + 1] && v[hr + 1].some(c => /姓\s*名/.test(c)) ? hr + 1 : hr;
+    const head = v[0].map((_, c) => v.slice(0, sub + 1).map(r => r[c]).join(' ').replace(/\s+/g, ''));
+    const find = (re, from) => head.findIndex((h, i) => i >= (from || 0) && re.test(h));
+    const iBr = find(/支部/), iArea = find(/地區/), iGrp = find(/組別/), iWd = find(/星期/), iTime = find(/時間/);
+    const iGuide = find(/指導/), iGosho = find(/御書/), iHost = find(/屋主/), iAddr = find(/地址/);
+    const iTel = find(/電話/, iAddr + 1), iNote = find(/備註/);
+    const days = {};
+    (head.join(' ').match(/\d{1,2}\/\d{1,2}\([日一二三四五六]\)/g) || []).forEach(x => {
+      const mm = x.match(/(\d{1,2})\/(\d{1,2})\((.)\)/);
+      const y = Number(mm[1]) < t.mo - 6 ? t.y + 1 : t.y;
+      days[mm[3]] = y + '-' + ('0' + mm[1]).slice(-2) + '-' + ('0' + mm[2]).slice(-2);
+    });
+    tabs.push({ hq: hq, month: t.y + '.' + ('0' + t.mo).slice(-2), days: Object.keys(days).map(k => days[k]).sort() });
+    let br = '', area = '';
+    const cell = (r, i) => (i >= 0 ? String(v[r][i] || '').trim() : '');
+    for (let r = sub + 1; r < v.length; r++) {
+      if (cell(r, iBr)) br = cell(r, iBr);
+      if (cell(r, iArea)) area = cell(r, iArea);
+      const grp = cell(r, iGrp);
+      if (!grp) continue;
+      const wd = cell(r, iWd).replace(/\s/g, '');
+      let date = '';
+      const nth = wd.match(/^([一二三四五])週([日一二三四五六])$/);
+      if (nth) {
+        const wdi = '日一二三四五六'.indexOf(nth[2]), n = '一二三四五'.indexOf(nth[1]) + 1;
+        const first = new Date(t.y, t.mo - 1, 1), off = (wdi - first.getDay() + 7) % 7;
+        date = Utilities.formatDate(new Date(t.y, t.mo - 1, 1 + off + (n - 1) * 7), TZ, 'yyyy-MM-dd');
+      } else if (days[wd]) date = days[wd];
+      else if (/^[日一二三四五六]$/.test(wd) && Object.keys(days).length) {
+        // 表頭沒列到的星期：用同一週推算
+        const d0 = Object.keys(days).map(k => days[k]).sort()[0].split('-').map(Number), base = new Date(d0[0], d0[1] - 1, d0[2]);
+        base.setDate(base.getDate() - base.getDay() + '日一二三四五六'.indexOf(wd));
+        date = Utilities.formatDate(base, TZ, 'yyyy-MM-dd');
+      }
+      list.push({
+        hq: hq, br: br, area: area, grp: grp, wd: wd, time: cell(r, iTime), date: date,
+        guideT: cell(r, iGuide), guide: cell(r, iGuide + 1), guideTel: cell(r, iGuide + 2),
+        goshoT: cell(r, iGosho), gosho: cell(r, iGosho + 1), goshoTel: cell(r, iGosho + 2),
+        host: cell(r, iHost), addr: cell(r, iAddr), tel: cell(r, iTel), note: cell(r, iNote),
+        youth: isRed_(bg[r][iGrp])
+      });
+    }
+  });
+  return { tabs: tabs, list: list };
+}
+function isRed_(hex) {
+  const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return false;
+  const r = parseInt(m[1], 16), g = parseInt(m[2], 16), b = parseInt(m[3], 16);
+  return r > 180 && r - Math.max(g, b) > 30;
 }
 
 /** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
@@ -255,4 +355,13 @@ function setup() {
   const me = Session.getEffectiveUser().getEmail();
   const login = ss.getSheetByName('登入名單');
   if (me && login.getLastRow() === 1) login.appendRow([me, '', '區男子部長', '全區', '', '', '']);
+}
+
+/** 第一次用：在編輯器選 authorize 按「執行」，允許讀取座談會試算表（沒有「設定」分頁會自動建立） */
+function authorize() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName('設定') || ss.insertSheet('設定');
+  if (!setting_('座談會試算表')) { sh.appendRow(['座談會試算表', '']); Logger.log('請在「設定」分頁 B 欄貼上座談會試算表網址，再執行一次'); return; }
+  const r = readMeetings_();
+  Logger.log('座談會：' + r.tabs.map(t => t.hq + t.month).join('、') + '，共 ' + r.list.length + ' 場');
 }
