@@ -901,11 +901,11 @@ async function docBlob(id) {
 /* ---------- 傳達重點：從 PDF 讀出文字、分段，區級勾選要公開的段落 ---------- */
 // 傳達資料 PDF 文字 → 一段一段（壹、貳…大段，一、二、…小段）
 const L1 = /^[壹貳參肆伍陸柒捌玖拾]+、\s*/, L2 = /^[一二三四五六七八九十]+、\s*/;
-const MARK = /^(（[一二三四五六七八九十]+）|\(\d+\)|\d+[.、．]|[一二三四五六七八九十]+、|[壹貳參肆伍陸柒捌玖拾]+、|[●•◎※★■□◆▲►✓]|序\s)/;
+const MARK = /^(\||（[一二三四五六七八九十]+）|\(\d+\)|\d+[.、．]|[一二三四五六七八九十]+、|[壹貳參肆伍陸柒捌玖拾]+、|[●•◎※★■□◆▲►✓]|序\s)/;
 const BRIEF_ALL = /座談會|弘教|擴大目標|廣布目標|年間主要活動|活動主題|活動大綱|御本尊|新會員|實動會員|創價新聞/;
 function tidyBrief(lines) {
   const out = [];
-  lines.forEach(l => { l = l.trim(); if (!l) return; const p = out[out.length - 1]; if (p !== undefined && !MARK.test(l) && !/[：:。！？」』）)；;]$/.test(p) && p.length >= 12) out[out.length - 1] = p + (/[A-Za-z0-9]$/.test(p) && /^[A-Za-z0-9]/.test(l) ? ' ' : '') + l; else out.push(l); });
+  lines.forEach(l => { l = l.trim(); if (!l) return; const p = out[out.length - 1]; if (p !== undefined && !MARK.test(l) && !/[：:。！？」』）)；;|]$/.test(p) && p.length >= 12) out[out.length - 1] = p + (/[A-Za-z0-9]$/.test(p) && /^[A-Za-z0-9]/.test(l) ? ' ' : '') + l; else out.push(l); });
   return out.join('\n');
 }
 function splitBrief(text) {
@@ -939,11 +939,90 @@ function splitBrief(text) {
     return { t: title.slice(0, 100), c: body.trim(), aud: on ? '全體' : '幹部', on };
   }).filter(x => x.t);
 }
+// 一頁 PDF → 文字行；表格（Word 轉 PDF 會畫出每格的框）還原成「| 格 | 格 |」，跨列的格子用 ^
+async function pageLines(page, OPS) {
+  const [tc, ol] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+  // 1) 收集格子框
+  let m = [1, 0, 0, 1, 0, 0]; const st = [];
+  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  const rects = [];
+  ol.fnArray.forEach((f, i) => {
+    const a = ol.argsArray[i];
+    if (f === OPS.save) st.push(m); else if (f === OPS.restore) m = st.pop() || [1, 0, 0, 1, 0, 0];
+    else if (f === OPS.transform) m = mul(m, a);
+    else if (f === OPS.constructPath && a && Array.isArray(a[0])) {
+      let k = 0;
+      a[0].forEach(op => {
+        if (op === OPS.rectangle) {
+          const [x, y, w, h] = a[1].slice(k, k + 4); k += 4;
+          const x1 = m[0] * x + m[4], y1 = m[3] * y + m[5], x2 = m[0] * (x + w) + m[4], y2 = m[3] * (y + h) + m[5];
+          const r = { x1: Math.min(x1, x2), x2: Math.max(x1, x2), y1: Math.min(y1, y2), y2: Math.max(y1, y2) };
+          if (r.x2 - r.x1 > 8 && r.y2 - r.y1 > 8 && r.x2 - r.x1 < 500) rects.push(r);
+        } else k += ({ [OPS.moveTo]: 2, [OPS.lineTo]: 2, [OPS.curveTo]: 6, [OPS.curveTo2]: 4, [OPS.curveTo3]: 4 }[op] || 0);
+      });
+    }
+  });
+  const key = r => [r.x1, r.y1, r.x2, r.y2].map(v => Math.round(v)).join(',');
+  const cells = [...new Map(rects.map(r => [key(r), r])).values()];
+  // 2) 相鄰的格子併成一張表
+  const par = cells.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  const near = (a, b) => a.x1 <= b.x2 + 2 && b.x1 <= a.x2 + 2 && a.y1 <= b.y2 + 2 && b.y1 <= a.y2 + 2;
+  for (let i = 0; i < cells.length; i++) for (let j = i + 1; j < cells.length; j++) if (near(cells[i], cells[j])) par[find(i)] = find(j);
+  const groups = {}; cells.forEach((c, i) => (groups[find(i)] = groups[find(i)] || []).push(c));
+  const items = tc.items.filter(it => it.str !== undefined).map(it => ({ s: it.str, eol: it.hasEOL, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) }));
+  const tables = [];
+  Object.values(groups).forEach(cs => {
+    if (cs.length < 4) return;
+    const edges = vs => { const o = []; vs.sort((a, b) => a - b).forEach(v => { if (!o.length || v - o[o.length - 1] > 2) o.push(v); }); return o; };
+    const xs = edges(cs.flatMap(c => [c.x1, c.x2])), ys = edges(cs.flatMap(c => [c.y1, c.y2])).reverse();
+    const ix = v => xs.findIndex(e => Math.abs(e - v) <= 2), iy = v => ys.findIndex(e => Math.abs(e - v) <= 2);
+    const nr = ys.length - 1, nc = xs.length - 1;
+    if (nr < 2 || nc < 2) return;
+    // 每格（去掉重疊的大框，只留最小的）
+    const box = cs.map(c => ({ c, r0: iy(c.y2), r1: iy(c.y1), c0: ix(c.x1), c1: ix(c.x2), txt: [] })).filter(b => b.r1 > b.r0 && b.c1 > b.c0);
+    const T = { x1: xs[0], x2: xs[nc], y1: ys[nr], y2: ys[0], box, nr, nc, at: -1 };
+    tables.push(T);
+  });
+  // 3) 文字放進格子
+  const inT = (T, px, py) => px >= T.x1 - 1 && px <= T.x2 + 1 && py >= T.y1 - 1 && py <= T.y2 + 1;
+  const out = []; let line = '';
+  const flush = () => { out.push(line); line = ''; };
+  items.forEach((it, n) => {
+    const px = it.x + it.w / 2, py = it.y + it.h * 0.35;
+    const T = it.s.trim() ? tables.find(t => inT(t, px, py)) : null;
+    if (T) {
+      const b = T.box.filter(b => px >= b.c.x1 - 1 && px <= b.c.x2 + 1 && py >= b.c.y1 - 1 && py <= b.c.y2 + 1).sort((a, b) => (a.c.x2 - a.c.x1) * (a.c.y2 - a.c.y1) - (b.c.x2 - b.c.x1) * (b.c.y2 - b.c.y1))[0];
+      if (b) { b.txt.push(it); if (T.at < 0) { if (line.trim()) flush(); T.at = out.length; out.push(null); } return; }
+    }
+    if (it.eol) { line += it.s; flush(); } else line += it.s;
+  });
+  if (line) flush();
+  tables.forEach(T => {
+    if (T.at < 0) return;
+    const grid = Array.from({ length: T.nr }, () => Array(T.nc).fill(null));
+    // 小格子優先，覆蓋到的位置填文字；被合併的位置填 ^（上面）或 <（左邊）
+    T.box.sort((a, b) => (a.r1 - a.r0) * (a.c1 - a.c0) - (b.r1 - b.r0) * (b.c1 - b.c0)).forEach(b => {
+      if (grid[b.r0][b.c0] !== null) return;
+      const lines = []; let cur = null;
+      b.txt.sort((p, q) => (q.y - p.y) > 3 ? 1 : (p.y - q.y) > 3 ? -1 : p.x - q.x).forEach(t => { if (cur && Math.abs(cur.y - t.y) <= 3) { cur.s += t.s; cur.r = Math.max(cur.r, t.x + t.w); } else { cur = { y: t.y, s: t.s, r: t.x + t.w, fs: t.h || 10 }; lines.push(cur); } });
+      // 上一行寫到格子右邊才是自動換行，接起來；沒寫滿就是原本的換行
+      const txt = lines.filter(l => l.s.trim()).reduce((acc, l, i, a) => { const s = l.s.trim(), p = a[i - 1]; if (!acc.length || /^(\d+[.、．]|\(\d+\)|（[一二三四五六七八九十]+）|議題)/.test(s) || (p && b.c.x2 - p.r > p.fs * 0.9) || /\d$/.test(acc[acc.length - 1]) && /^\d/.test(s)) acc.push(s); else acc[acc.length - 1] += s; return acc; }, []).join('<br>').replace(/\|/g, '｜');
+      for (let r = b.r0; r < b.r1; r++) for (let c = b.c0; c < b.c1; c++) if (grid[r][c] === null) grid[r][c] = r === b.r0 && c === b.c0 ? txt : r > b.r0 ? '^' : '<';
+    });
+    // 整列都空的（框線多出來的細列）拿掉
+    const rows = grid.map(r => r.map(v => v === null ? '' : v)).filter(r => r.some(v => v && v !== '^' && v !== '<'));
+    // 格子太亂（大多是空的或合併的）就不當表格，直接列出文字
+    const all = rows.flat(), real = all.filter(v => v && v !== '^' && v !== '<');
+    if (real.length < all.length * 0.45) { out[T.at] = real.map(v => v.replace(/<br>/g, '\n')).join('\n'); return; }
+    out[T.at] = '\n' + rows.map(r => '| ' + r.join(' | ') + ' |').join('\n') + '\n';
+  });
+  return out.filter(l => l !== null).join('\n');
+}
 async function pdfText(url) {
   const lib = await loadPdfjs();
   const doc = await lib.getDocument({ url, cMapUrl: './vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/pdfjs/standard_fonts/' }).promise;
   let t = '';
-  for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); tc.items.forEach(it => { t += (it.str || '') + (it.hasEOL ? '\n' : ''); }); t += '\n'; }
+  for (let i = 1; i <= doc.numPages; i++) t += await pageLines(await doc.getPage(i), lib.OPS) + '\n';
   return t;
 }
 const HL_AUD = [['全體', '所有登入的人'], ['幹部', '地區級以上幹部'], ['區級', '只有區級']];
@@ -954,7 +1033,9 @@ async function editHl(id) {
   let fresh = [];
   try { fresh = splitBrief(await pdfText(b.url)); } catch (e) { return toast('這份 PDF 讀不出文字（可能是掃描圖片）'); }
   const old = (auth.hls || []).filter(h => h.doc === id).map(h => ({ t: h.t, c: h.c, aud: h.aud, on: true }));
-  const items = old.concat(fresh.filter(f => !old.some(o => o.t === f.t)).map(f => old.length ? Object.assign(f, { on: false }) : f));
+  // 已發布過：照 PDF 的順序，勾選和給誰看沿用；舊內容沒有表格、新讀到有表格時改用新的
+  const hasTb = c => /^\s*\|.*\|\s*$/m.test(c);
+  const items = old.length ? fresh.map(f => { const o = old.find(x => x.t === f.t); return o ? Object.assign({}, o, { c: hasTb(f.c) && !hasTb(o.c) ? f.c : o.c }) : Object.assign(f, { on: false }); }).concat(old.filter(o => !fresh.some(f => f.t === o.t))) : fresh;
   if (!items.length) return toast('這份 PDF 讀不出文字（可能是掃描圖片）');
   const dv = document.getElementById('docView'); if (dv) dv.remove();
   const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
@@ -976,7 +1057,26 @@ async function editHl(id) {
     if (j && j.ok) { v.remove(); toast(out.length ? '已發布 ' + out.length + ' 段重點' : '已撤下'); rerender(); } else { ev.target.disabled = false; ev.target.textContent = '發布'; }
   });
 }
-const hlBody = c => esc(c).split('\n').map(l => /男子部/.test(l) ? `<mark>${l}</mark>` : l).join('<br>');
+// 內容：一般文字一行一行；連續「| 格 | 格 |」的行畫成表格（^ 跟上面合併、< 跟左邊合併）
+const hlMark = h => /男子部/.test(h) ? `<mark>${h}</mark>` : h;
+function hlTable(rows) {
+  const g = rows.map(l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(v => v.trim()));
+  const nc = Math.max(...g.map(r => r.length)); g.forEach(r => { while (r.length < nc) r.push(''); });
+  const cell = v => hlMark(esc(v).replace(/&lt;br&gt;/g, '<br>'));
+  return '<div class="hltw"><table class="hltb">' + g.map((r, i) => '<tr>' + r.map((v, j) => {
+    if (v === '^' || v === '<') return '';
+    let rs = 1, cs = 1; while (r[j + cs] === '<') cs++; while (g[i + rs] && g[i + rs][j] === '^') rs++;
+    const tg = i === 0 ? 'th' : 'td';
+    return `<${tg}${rs > 1 ? ` rowspan="${rs}"` : ''}${cs > 1 ? ` colspan="${cs}"` : ''}>${cell(v)}</${tg}>`;
+  }).join('') + '</tr>').join('') + '</table></div>';
+}
+function hlBody(c) {
+  const out = [], tb = [];
+  const end = () => { if (tb.length) { out.push(hlTable(tb)); tb.length = 0; } };
+  String(c).split('\n').forEach(l => { if (/^\s*\|.*\|\s*$/.test(l)) tb.push(l); else { end(); out.push(hlMark(esc(l)) + '<br>'); } });
+  end();
+  return out.join('');
+}
 function hlCards(max) {
   const hl = auth.hls || []; if (!live() || !hl.length) return '';
   const m = hl[0].month, list = hl.filter(h => h.month === m), show = max ? list.slice(0, max) : list;

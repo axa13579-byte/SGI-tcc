@@ -302,3 +302,9 @@ details.ar summary .num{font-size:26px}
 .hlbody mark{background:#FFF0B3;padding:0 2px;border-radius:3px}
 .hlsrc{display:block;margin-top:8px;font-size:12px;color:var(--mute)}
 @media(min-width:1000px){.hlcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+.hltw{overflow-x:auto;margin:8px 0 10px;-webkit-overflow-scrolling:touch}
+.hltb{border-collapse:collapse;font-size:14px;line-height:1.5;min-width:100%}
+.hltb th,.hltb td{border:1px solid #D0D5DD;padding:6px 8px;vertical-align:top;text-align:left}
+.hltb th{background:#E7EDFA;color:var(--b);white-space:nowrap}
+.hltb td:first-child{white-space:nowrap}
+.hltb td{min-width:3.2em}.hltb td:last-child{min-width:11em}
