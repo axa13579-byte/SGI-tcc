@@ -339,6 +339,17 @@ function dutySheet_() {
     sh.getRange(2, 1, 1, DUTY_HEAD.length).setValues([['2027-01-10', '19:30', '（範例）中區本部幹部會', '中區會館', '18:45', '負責人姓名', '班員姓名', '班員姓名', '班員姓名', '', '', '', '', '', '', '']]).setFontColor('#98A2B3');
   }
   let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
+  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) {
+    // 要換欄位：先拿鎖再重讀一次，避免兩個人同時登入換兩次
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try { h = migrateDuty_(sh); } finally { lock.releaseLock(); }
+  }
+  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
+  return sh;
+}
+function migrateDuty_(sh) {
+  let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   if (h[6] === '內場' && h[7] === '外場') {
     // 舊版欄位（內場、外場）換成 創價班1、2、3
     sh.insertColumnAfter(8);
@@ -352,8 +363,7 @@ function dutySheet_() {
     sh.getRange(1, 10, 1, DUTY_ROLE_COLS.length).setValues([DUTY_ROLE_COLS]);
     h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   }
-  if (DUTY_HEAD.slice(0, 15).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
-  return sh;
+  return h;
 }
 
 /** 執勤日期：接受 2027-01-10、2027/1/10，也接受只寫 1/10（自動補成最近的那一年） */
@@ -492,6 +502,8 @@ function dutySave_(req, me) {
       sh.deleteRow(row);
       return { ok: true, duty: dutyList_() };
     }
+    // 舊畫面沒送的欄位：保留表上原本的內容，不清空
+    if (cur) DUTY_KEYS.forEach((k, j) => { if (f[k] === undefined) f[k] = cur[j]; });
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
     const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.ctrl, 40), safe_(f.emcee, 40), safe_(f.sound, 40), safe_(f.sub1, 40), safe_(f.sub2, 40), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
