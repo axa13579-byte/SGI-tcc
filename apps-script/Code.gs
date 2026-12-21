@@ -6,8 +6,11 @@
  * 只回傳他職務範圍內的人。真實名單只存在你的試算表，不會進 GitHub。
  *
  * 試算表要有三個分頁（第一次可執行 setup() 自動建立）：
- *   登入名單：Gmail｜姓名｜職務｜範圍（全區／本部／支部／地區）｜本部｜支部｜地區
- *   名單：    姓名｜職務｜本部｜支部｜地區｜組｜人才單位｜電話｜年齡
+ *   登入名單：Gmail｜姓名｜職務｜範圍（全區／本部／支部／地區）｜本部｜支部｜地區｜最後登入｜登入次數
+ *             只填 Gmail 和姓名也可以：其他欄位會照「名單」裡同名的人自動帶入，
+ *             範圍依他有填到哪一層決定（有地區→地區，有支部→支部，有本部→本部，都沒有→全區）。
+ *             最後登入、登入次數由程式自動填，空白代表這個人還沒登入成功過。
+ *   名單：    姓名｜職務｜本部｜支部｜地區｜組｜人才單位｜電話｜年齡（可多出其他欄，例如學生部別）
  *   出席：    姓名｜地區｜月份（2026-11）｜出席次數      ← 可以先空著
  */
 
@@ -32,8 +35,10 @@ function handle_(req) {
   const email = verifyToken_(req.idToken);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const users = readTab_(ss, '登入名單');
-  const u = users.find(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
-  if (!u) return { ok: false, error: 'not_allowed', email: email };
+  const idx = users.findIndex(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
+  if (idx < 0) { logDenied_(ss, email); return { ok: false, error: 'not_allowed', email: email }; }
+  const u = users[idx];
+  const rows = readTab_(ss, '名單');
 
   const me = {
     email: email,
@@ -44,6 +49,12 @@ function handle_(req) {
     br: pick_(u, ['支部']),
     area: pick_(u, ['地區'])
   };
+  if (!me.role && !me.hq && !me.br && !me.area && me.name) {
+    const m = rows.find(r => pick_(r, ['姓名']) === me.name);
+    if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
+  }
+  if (!me.scope) me.scope = me.area ? '地區' : me.br ? '支部' : me.hq ? '本部' : '全區';
+  if (me.scope === '全區' && !pick_(u, ['範圍', '層級']) && !me.role) return { ok: false, error: 'bad_scope', email: email };
   const LV = { '全區': 0, '本部': 1, '支部': 2, '地區': 3 };
   if (!(me.scope in LV)) return { ok: false, error: 'bad_scope', email: email };
   const need = [null, 'hq', 'br', 'area'][LV[me.scope]];
@@ -68,7 +79,8 @@ function handle_(req) {
     att[k][m === thisM ? 'month' : 'prev'] += Number(pick_(r, ['出席次數', '次數'])) || 0;
   });
 
-  const people = readTab_(ss, '名單').map(r => {
+  markLogin_(ss, idx);
+  const people = rows.map(r => {
     const p = {
       name: pick_(r, ['姓名']),
       role: pick_(r, ['職務']) || '部員',
@@ -76,7 +88,7 @@ function handle_(req) {
       br: pick_(r, ['支部']),
       area: pick_(r, ['地區']),
       group: pick_(r, ['組', '組別']),
-      talent: pick_(r, ['人才單位']),
+      talent: [pick_(r, ['人才單位']), pick_(r, ['學生部別'])].filter(Boolean).join('、'),
       tel: phone_(pick_(r, ['電話', '手機'])),
       age: pick_(r, ['年齡'])
     };
@@ -108,6 +120,31 @@ function verifyToken_(tok) {
   return email;
 }
 
+/** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
+function markLogin_(ss, idx) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const sh = ss.getSheetByName('登入名單');
+    const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+    let cT = h.indexOf('最後登入') + 1, cN = h.indexOf('登入次數') + 1;
+    if (!cT) { cT = h.length + 1; sh.getRange(1, cT).setValue('最後登入').setFontWeight('bold'); h.push('最後登入'); }
+    if (!cN) { cN = h.length + 1; sh.getRange(1, cN).setValue('登入次數').setFontWeight('bold'); }
+    const row = idx + 2;
+    sh.getRange(row, cT).setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'));
+    sh.getRange(row, cN).setValue((Number(sh.getRange(row, cN).getValue()) || 0) + 1);
+  } finally { lock.releaseLock(); }
+}
+
+/** 不在登入名單上的人試著登入，記在「未開通登入」分頁，方便你把他加進來 */
+function logDenied_(ss, email) {
+  try {
+    const sh = ss.getSheetByName('未開通登入') || ss.insertSheet('未開通登入');
+    if (sh.getLastRow() === 0) sh.appendRow(['時間', 'Gmail']);
+    sh.appendRow([Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), email]);
+  } catch (e) {}
+}
+
 function readTab_(ss, name) {
   const sh = ss.getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return [];
@@ -137,7 +174,7 @@ function json_(o) {
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tabs = {
-    '登入名單': ['Gmail', '姓名', '職務', '範圍', '本部', '支部', '地區'],
+    '登入名單': ['Gmail', '姓名', '職務', '範圍', '本部', '支部', '地區', '最後登入', '登入次數'],
     '名單': ['姓名', '職務', '本部', '支部', '地區', '組', '人才單位', '電話', '年齡'],
     '出席': ['姓名', '地區', '月份', '出席次數']
   };
