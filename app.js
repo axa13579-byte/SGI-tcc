@@ -514,7 +514,7 @@ pages.sokaban = () => {
 /* ---------- 組織圖（依名單，照登入範圍）---------- */
 const TAL_UNITS = ['創價班', '大學部', '研究生部', '高中部', '國中部'];
 const roleLv = r => /地區/.test(r) ? 3 : /支部/.test(r) ? 2 : /本部/.test(r) ? 1 : /區/.test(r) ? 0 : 9;
-const orgCard = p => {
+const orgInfo = p => {
   const items = String(p.role || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
   const top = items.filter(r => isLeader(r) && !TAL_UNITS.some(u => r.includes(u))).sort((a, b) => roleLv(a) - roleLv(b))[0] || items[0] || '';
   const tal = items.filter(r => TAL_UNITS.some(u => r.includes(u)));
@@ -523,7 +523,11 @@ const orgCard = p => {
     const t = r && !/^(部員|班員|成員)$/.test(r) ? (r.includes(u) ? r : u + r) : u;
     if (!tal.some(o => o.includes(t) || t.includes(o))) tal.push(t);
   });
-  return `<div class="card" style="padding:10px 12px;text-align:center;min-width:0"><b style="display:block;font-size:16px">${esc(p.name)}</b><div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(top || '—')}</div><div style="font-size:12px;margin-top:4px;min-height:18px">${tal.length ? tal.map(t => `<span class="tag y" style="font-size:11px;margin:1px">${esc(t)}</span>`).join('') : '<span style="color:var(--soft)">—</span>'}</div></div>`;
+  return { top, tal };
+};
+const talTags = tal => tal.length ? tal.map(t => `<span class="tag y" style="font-size:11px;margin:1px">${esc(t)}</span>`).join('') : '<span style="color:var(--soft)">—</span>';
+const orgCard = p => { const { top, tal } = orgInfo(p);
+  return `<div class="card" style="padding:10px 12px;text-align:center;min-width:0"><b style="display:block;font-size:16px">${esc(p.name)}</b><div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(top || '—')}</div><div style="font-size:12px;margin-top:4px;min-height:18px">${talTags(tal)}</div></div>`;
 };
 const orgGrid = ps => ps.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px">${ps.map(orgCard).join('')}</div>` : '<p class="note" style="margin:0">（名單上沒有幹部）</p>';
 const pLv = p => Math.min(9, ...String(p.role || '').split(/[、,，]/).filter(r => isLeader(r) && !TAL_UNITS.some(u => r.includes(u))).map(roleLv));
@@ -545,17 +549,45 @@ const orgTree = () => {
   return h || '<p class="note">你的範圍裡還沒有幹部資料。</p>';
 };
 
-pages.org = () => (pages.org.st || (pages.org.st = { t: 0 })).t === 0 ? `${head('home', '組織層級')}
-  ${title('ORGANIZATION', '組織', '圖', '', live() ? '照你的範圍，列出每個幹部的組織職務和人才單位。' : '登入後會照你的範圍顯示真實幹部。')}${gate()}
-  <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="on" data-ot="0">組織圖</button><button data-ot="1">層級總表</button></div>
-  ${orgTree()}
-  <p class="note">每張卡片：名字、組織最高職務、人才單位。資料來自「名單」分頁的職務和人才單位欄，改名單網站就跟著變。</p>` : `${head('home', '組織層級')}
-  <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:16px"><button data-ot="0">組織圖</button><button class="on" data-ot="1">層級總表</button></div>
-  ${title('ORGANIZATION', '組織', '層級', '', '區 → 2 本部 → 6 支部 → 21 地區')}
-  ${title('ORGANIZATION', '組織', '層級', '', '區 → 2 本部 → 6 支部 → 21 地區')}
-  <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><b style="font-size:18px">${esc(D.org.name)}</b><div style="font-size:14px;color:#D0D5DD">${esc(D.org.head)}</div></div>
-  ${D.org.hq.map((h, i) => `<section class="sec org"><div class="sechead"><h2 style="color:${i ? R : B}">${esc(h.name)}</h2><span class="sample">本部長 ${esc(h.head)}</span></div><div style="display:flex;flex-direction:column;gap:10px">${h.branches.map(b => `<details class="card" style="padding:0;border-left:6px solid ${i ? R : B}"><summary style="padding:14px 16px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;min-height:52px"><span><b>${esc(b.name)}支部</b> <span style="font-size:13px;color:var(--mute)">支部長 ${esc(b.head)}</span></span><span style="font-size:13px;color:var(--mute)">${b.areas.length} 地區 +</span></summary>${b.areas.map(([n, hd, v]) => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(n)}地區</b><small>地區長 ${esc(hd || '空缺')}${v.length ? '・副 ' + v.map(esc).join('、') : ''}</small></div></div>`).join('')}</details>`).join('')}</div></section>`).join('')}
-  <p class="note">依 12/20 上傳的組織圖整理。組織有異動時，把新的組織圖傳給我就能更新。</p>`;
+const roleRank = p => { const t = orgInfo(p).top; return pLv(p) * 10 + (/副/.test(t) ? 2 : /總合長|企劃長/.test(t) ? 1 : 0); };
+const oNode = (title, sub, col, ps) => {
+  const list = ps.slice().sort((a, b) => roleRank(a) - roleRank(b));
+  const head = list[0], rest = list.slice(1);
+  const hi = head ? orgInfo(head) : null;
+  return `<div class="onode"><div class="onh" style="background:${col}"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>
+  ${head ? `<div class="onm"><div class="onn">${esc(head.name)}</div><div class="onr">${esc(hi.top || '—')}</div><div class="ont">${talTags(hi.tal)}</div></div>` : '<div class="onm"><div class="onr">（尚無幹部資料）</div></div>'}
+  ${rest.length ? `<div class="onl">${rest.map(p => { const i = orgInfo(p); return `<div class="onx"><span><b>${esc(p.name)}</b><small>${esc(i.top || '')}</small></span><span>${i.tal.length ? talTags(i.tal) : ''}</span></div>`; }).join('')}</div>` : ''}</div>`;
+};
+const orgChart = () => {
+  const ps = myPeople().filter(p => p.leader);
+  const ars = myAreas().filter(a => !a.staff);
+  const hqs = [...new Set([...ars.map(a => a.hq), ...ps.map(p => p.hq)].filter(Boolean))];
+  const top = ps.filter(p => !p.hq);
+  const colOf = hq => /中興/.test(hq) ? R : B;
+  const brNode = (hq, br) => {
+    const inBr = ps.filter(p => p.hq === hq && strip(p.br) === strip(br));
+    const brTop = inBr.filter(p => !p.area || /幹部$/.test(p.area));
+    const areaNames = [...new Set([...ars.filter(a => a.hq === hq && strip(a.br) === strip(br)).map(a => a.name), ...inBr.map(p => p.area).filter(a => a && !/幹部$/.test(a))])];
+    return `<li>${oNode(strip(br) + '支部', areaNames.length + ' 個地區', colOf(hq), brTop)}${areaNames.length ? `<div class="oareas">${areaNames.map(a => oNode(aName(a), '', '#475467', inBr.filter(p => p.area === a))).join('')}</div>` : ''}</li>`;
+  };
+  const hqNode = hq => {
+    const inHq = ps.filter(p => p.hq === hq);
+    const brs = [...new Set([...ars.filter(a => a.hq === hq).map(a => strip(a.br)), ...inHq.map(p => strip(p.br))].filter(Boolean))];
+    return `<li>${oNode(hq, brs.length + ' 個支部', colOf(hq), inHq.filter(p => !p.br))}${brs.length ? `<ul>${brs.map(b => brNode(hq, b)).join('')}</ul>` : ''}</li>`;
+  };
+  const inner = hqs.map(hqNode).join('');
+  const tree = top.length || hqs.length > 1 ? `<ul><li>${oNode('台中中區', '男子部', 'var(--ink)', top)}${inner ? `<ul>${inner}</ul>` : ''}</li></ul>` : `<ul>${inner}</ul>`;
+  const z = pages.org.st.z || 1;
+  return `<div class="ozoom"><button class="chip" data-oz="-1" aria-label="縮小">－</button><span>${Math.round(z * 100)}%</span><button class="chip" data-oz="1" aria-label="放大">＋</button><small>左右滑動看整張圖</small></div>
+  <div class="owrap"><div class="otree" style="zoom:${z}">${tree}</div></div>`;
+};
+
+pages.org = () => { const st = pages.org.st || (pages.org.st = { t: 0, z: 1 }); if (st.t > 1) st.t = 0; const tabs = `<div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr))">${['組織圖', '幹部清單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-ot="${i}">${t}</button>`).join('')}</div>`; return st.t === 0 ? `${head('home', '組織層級')}
+  ${title('ORGANIZATION', '組織', '圖', '', live() ? '照你的範圍畫出組織圖：每個人名下面是組織職務和人才單位。' : '示範資料：登入後會照你的範圍畫出真實幹部。')}${gate()}
+  ${tabs}${orgChart()}
+  <p class="note">全部從名單試算表的「名單」分頁自動畫：要改組織圖，只要改名單上那個人的本部、支部、地區、職務或人才單位，網站就跟著變。</p>` : `${head('home', '組織層級')}
+  ${title('ORGANIZATION', '幹部', '清單', '', '照區 → 本部 → 支部 → 地區列出你範圍內的幹部。')}${gate()}
+  ${tabs}${orgTree()}`; };
 
 const blobs = {};
 const LEVELS = { '區級以上': '只有區男子部長、企劃長、區副男子部長', '地區級以上': '區、本部、支部、地區的男子部長、總合長、副男子部長' };
@@ -638,6 +670,7 @@ app.addEventListener('click', e => {
   if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
   if (d.ot) { pages.org.st.t = +d.ot; return rerender(); }
+  if (d.oz) { const st = pages.org.st; st.z = Math.max(0.4, Math.min(1.4, Math.round(((st.z || 1) + 0.15 * d.oz) * 100) / 100)); return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
   if (t.id === 'dutyAdd') { pages.sokaban.st.edit = { d: '', time: '', ev: '' }; return rerender(); }
   if (d.evfill) { pages.calendar.st.open = d.evfill; return rerender(); }
