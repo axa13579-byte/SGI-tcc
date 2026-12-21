@@ -284,15 +284,15 @@ pages.fire = () => {
   const foot = `<p class="note">共 ${DECK.length} 則，取自池田大作官方網站的<a href="https://www.daisakuikeda.org/cht/sub/quotations/index.html">每日箴言</a>和主題箴言。三張牌裡有一張是今天的每日箴言。</p>`;
   if (st.pick < 0) return `${head('home', '今日指導')}
   ${title('DAILY SPARK', '選一張', '火種', '', '靜下心，想著今天要突破的挑戰，憑直覺選一張。')}
-  <div class="hand">${st.hand.map((q, i) => `<button class="pcard back" data-pick="${i}" aria-label="選第 ${i + 1} 張"><span class="pc-frame">${flame(44)}<b>火種</b><small>SPARK ${['Ⅰ', 'Ⅱ', 'Ⅲ'][i]}</small><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span></span></button>`).join('')}</div>
+  <div class="hand">${st.hand.map((q, i) => `<button class="pcard back" data-pick="${i}" aria-label="選第 ${i + 1} 張"><span class="pc-no">${['Ⅰ', 'Ⅱ', 'Ⅲ'][i]}</span></button>`).join('')}</div>
   <p style="text-align:center;margin:14px 20px 0;font-weight:700;color:var(--mute)">${today.getMonth() + 1} 月 ${today.getDate()} 日・點一張翻開</p>
   ${chips}${foot}`;
   const q = st.hand[st.pick], isT = q.text === todayQ().text;
   return `${head('home', '今日指導')}
   ${title('DAILY SPARK', '你的', '火種', '', '把這句話帶進今天的每一場對話。')}
-  <article class="pcard face flip"><div class="pc-top"><span>${isT ? `今日箴言・${today.getMonth() + 1}/${today.getDate()}` : (st.t !== '全部' ? esc(st.t) + '・' : '') + '火種'}</span>${flame(22)}</div>
+  <article class="pcard face flip${q.text.length > 110 ? ' long' : q.text.length > 70 ? ' mid' : ''}"><div class="pc-top"><span>${isT ? `今日箴言・${today.getMonth() + 1}/${today.getDate()}` : (st.t !== '全部' ? esc(st.t) + '・' : '') + '火種'}</span>${flame(22)}</div>
    <p class="pc-q">${esc(q.text)}</p>
-   <div class="pc-by"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span><b>池田大作</b><small>${esc(q.src)}</small></div></article>
+   <div class="pc-by"><b>池田大作</b><small>${esc(q.src)}</small></div></article>
   <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><button class="btn red" id="redeal">再選一次</button><button class="btn ghost" id="copyq">複製這張</button></div>
   ${chips}${foot}`;
 };
