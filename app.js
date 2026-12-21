@@ -344,12 +344,13 @@ pages.attend = () => {
   const on = (p, a) => rs.some(r => sameP(r, p.name, a.name));
   const [n, all] = evCount(ev);
   st.list = g;
-  return `${head('attend', '活動點名')}
+  return `${head('attend', '回活動列表').replace('href="#attend"', 'href="#attend" data-evback="1"')}
   <div class="ttl"><div class="eyebrow">${md(ev.d)}（${WK[ev.d.getDay()]}）・${esc(ev.k)}</div><h1 style="font-size:26px">${esc(ev.t)}</h1></div>${gate()}
+  <button class="btn ghost" data-evdone="1" style="margin:12px 20px 0;width:calc(100% - 40px)">← 回活動列表（勾好的都已存好）</button>
   ${g.map(({ a, ps }, gi) => { const k = ps.filter(p => on(p, a)).length; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
     <div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>
     ${ps.map((p, pi) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>'}
-  <div class="sumbar"><div><div style="font-size:13px">${esc(ev.t)}</div><span class="num">${n}</span> / ${all} 人到</div><a class="btn red" href="#attend">完成</a></div>
+  <div class="sumbar"><div style="font-size:13px;min-width:0">${esc(ev.t)}</div><div style="flex:none;font-weight:700">參加 <span class="num">${n}</span> 人<span style="font-size:13px;color:#D0D5DD;font-weight:500"> / 應到 ${all}</span></div></div>
   <p class="note">打勾就存好了，不用按送出。勾錯了再點一次就取消。</p>`;
 };
 
@@ -467,6 +468,8 @@ function rerender() { const y = scrollY; render(); scrollTo(0, y); }
 addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 
 app.addEventListener('click', e => {
+  const bk = e.target.closest('[data-evback]');
+  if (bk) { e.preventDefault(); if (pages.attend.st) pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
   const t = e.target.closest('button');
   if (!t) return;
   const d = t.dataset;
@@ -485,6 +488,7 @@ app.addEventListener('click', e => {
   if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
+  if (d.evdone) { pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
   if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; render(); return scrollTo(0, 0); }
   if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && r.ev === ev.t); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
   if (d.sm !== undefined) { pages.attsum.st.m = +d.sm; return rerender(); }
