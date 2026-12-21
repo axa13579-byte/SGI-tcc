@@ -598,9 +598,22 @@ function render() {
   mountBtn();
   const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
   document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  if (moreBtn) moreBtn.classList.toggle('on', !document.querySelector('#nav a.m.on'));
   document.title = '台中中區男子部';
 }
 function rerender() { const y = scrollY; render(); scrollTo(0, y); }
+/* ---------- 手機底部選單：4 個常用＋「更多」，往下捲自動收起 ---------- */
+const NAV_IC = { home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', encourage: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>', roster: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/>', files: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', meetings: '<path d="M4 5h16v10H9l-5 4z"/>', attend: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', fire: '<path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/>', students: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', sokaban: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/>', org: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>', more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>' };
+const navSvg = k => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${NAV_IC[k] || ''}</svg>`;
+const nav = document.getElementById('nav'), moreBtn = document.getElementById('moreBtn'), navBg = document.getElementById('navBg');
+nav.querySelectorAll('a[data-r]').forEach(a => a.insertAdjacentHTML('afterbegin', navSvg(a.dataset.r)));
+if (moreBtn) moreBtn.insertAdjacentHTML('afterbegin', navSvg('more'));
+const setMore = open => { nav.classList.toggle('open', open); if (moreBtn) { moreBtn.setAttribute('aria-expanded', open); moreBtn.lastChild.textContent = open ? '收起' : '更多'; } if (navBg) navBg.hidden = !open; if (open) nav.classList.remove('hide'); };
+moreBtn?.addEventListener('click', () => setMore(!nav.classList.contains('open')));
+navBg?.addEventListener('click', () => setMore(false));
+nav.addEventListener('click', e => { if (e.target.closest('a')) setMore(false); });
+let lastY = scrollY;
+addEventListener('scroll', () => { const y = scrollY; if (!nav.classList.contains('open')) nav.classList.toggle('hide', y > lastY + 4 && y > 120); if (y < lastY - 4 || y < 120) nav.classList.remove('hide'); lastY = y; }, { passive: true });
 addEventListener('hashchange', () => { if (location.hash === '#fire') delete pages.fire.st; render(); scrollTo(0, 0); });
 
 app.addEventListener('click', e => {

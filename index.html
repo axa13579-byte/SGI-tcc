@@ -16,19 +16,21 @@
 <div id="app"><p style="padding:40px 20px">載入中…</p></div>
 <nav id="nav" aria-label="主要導覽">
   <div class="side-brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>
-  <a href="#home" data-r="home">首頁</a>
-  <a href="#calendar" data-r="calendar">行事曆</a>
+  <a class="m" href="#home" data-r="home">首頁</a>
+  <a class="m" href="#calendar" data-r="calendar">行事曆</a>
   <a href="#encourage" data-r="encourage">鼓勵</a>
-  <a href="#roster" data-r="roster">名單</a>
+  <a class="m" href="#roster" data-r="roster">名單</a>
   <a href="#files" data-r="files">資料</a>
   <span class="more side-h">功能</span>
   <a class="more" href="#meetings" data-r="meetings">座談會表</a>
   <a class="more" href="#attend" data-r="attend">活動點名</a>
-  <a class="more" href="#fire" data-r="fire">抽火種</a>
+  <a class="more m" href="#fire" data-r="fire">抽火種</a>
   <a class="more" href="#students" data-r="students">學生部</a>
   <a class="more" href="#sokaban" data-r="sokaban">創價班</a>
   <a class="more" href="#org" data-r="org">組織層級</a>
+  <button type="button" id="moreBtn" aria-expanded="false" aria-controls="nav">更多</button>
 </nav>
+<div id="navBg" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="config.js"></script>
 <script src="data.js"></script>
