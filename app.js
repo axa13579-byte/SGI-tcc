@@ -94,7 +94,7 @@ function applyLive(j) {
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
   auth.goals = j.goals || null;
-  auth.apps = Array.isArray(j.apps) ? j.apps : null;
+  auth.apps = Array.isArray(j.apps) ? j.apps : null; auth.admin = !!j.admin; auth.fresh = j.fresh || null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -210,7 +210,7 @@ function goalBlock(sample) {
   const goals = live() ? ((lg && lg.goals) || []).map((x, i) => [x.n, x.a, x.g, [B, Y, R, B][i % 4]]) : sample;
   const sign = live() ? (lg ? lg.sign : null) : 2 * Math.max(1, Math.ceil(myAreas().length / 3));
   if (live() && !goals.length && sign == null) return '';
-  return `<section class="sec"><div class="sechead"><h2>廣布目標・${esc(role.title.split('・').pop())}</h2>${live() ? '' : '<span class="sample">示範數字</span>'}</div>
+  return `<section class="sec"><div class="sechead"><h2>廣布目標・${esc(role.title.split('・').pop())}</h2>${live() ? (auth.fresh && auth.fresh.goals ? `<span style="font-size:12px;color:var(--mute)">資料 ${esc(mdS(auth.fresh.goals))}</span>` : '') : '<span class="sample">示範數字</span>'}</div>
     <div class="card" style="display:flex;flex-direction:column;gap:14px">
     ${goals.map(([n, a, g, c]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700"><span>${esc(n)}</span><span><span class="num" style="font-size:20px;color:${c}">${a}</span> / ${g}</span></div><div class="bar" style="margin-top:6px"><i style="width:${g ? Math.min(100, Math.round(a / g * 100)) : 0}%;background:${c === Y ? '#FFC20E' : c}"></i></div></div>`).join('')}
     ${sign != null ? `<div style="background:#FDE7EA;border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:700"><span>今年新簽卡</span><span><span class="num" style="font-size:22px;color:var(--r)">${sign}</span> 人</span></div>` : ''}
@@ -255,7 +255,7 @@ pages.home = () => {
      <span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span>
      <span class="go">抽一張給自己 →</span></a>
   </div>`; })()}
-  ${live() && auth.apps && auth.apps.length ? `<a class="banner" href="#approve" style="margin:16px 20px 0;width:auto"><span class="tag r">待核准</span>${auth.apps.length} 位申請登入，去看看 →</a>` : ''}
+  ${adminCard()}
   ${a2hs()}
   ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
@@ -435,6 +435,7 @@ pages.roster = () => {
   <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><div style="font-size:14px">${esc(role.name)}・${esc(role.label)}</div><div style="display:flex;align-items:baseline;gap:8px"><span class="num big">${ppl.length}</span><span style="font-weight:700">位男子部在你的範圍</span></div>
    <div class="stat3"><div><span class="num">${ar.filter(a => !a.staff).length}</span>地區</div><div><span class="num">${ar.reduce((s, a) => s + a.groups, 0)}</span>組</div><div><span class="num">${ppl.filter(p => p.leader).length}</span>幹部</div></div></div>
   ${roleSelect()}
+  ${freshLine()}
   <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別或人才單位" value="${esc(st.q)}" aria-label="搜尋名單"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
   <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>活動點名</span><span style="color:var(--y);font-size:13px">點進活動・勾自己的夥伴 →</span></a>${role.lvl === 0 ? `<a class="btn ghost" href="#attsum" style="margin:10px 20px 0;display:flex;justify-content:space-between"><span>出席統整表（區級）</span><span>→</span></a>` : ''}
@@ -675,6 +676,54 @@ const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const liveDocs = () => live() && Array.isArray(auth.docs);
+/* ---------- 資料日期、該匯入的提醒 ---------- */
+const ymNum = m => { const [y, mo] = String(m).split('-').map(Number); return y * 12 + mo; };
+const daysAgo = d => d ? Math.floor((today - parseD(d)) / 864e5) : 999;
+function freshLine() {
+  const f = live() && auth.fresh; if (!f) return '';
+  const bits = [f.roster && '名單 ' + mdS(f.roster) + ' 更新', f.att && '出席資料到 ' + (+f.att.slice(5)) + ' 月'].filter(Boolean);
+  return bits.length ? `<p style="margin:10px 20px 0;font-size:13px;color:var(--mute)">${esc(bits.join('・'))}</p>` : '';
+}
+function staleList() {
+  const f = auth.fresh; if (!f) return [];
+  const last = ymNum(thisMonth()) - 1, out = [];
+  if (!f.att || ymNum(f.att) < last) out.push(`出席資料${f.att ? '只到 ' + (+f.att.slice(5)) + ' 月' : '還沒匯入'}，請匯入上個月的出席.csv`);
+  if (f.roster && daysAgo(f.roster) > 45) out.push(`名單 ${daysAgo(f.roster)} 天沒更新，請重新匯入名單.csv`);
+  if (f.goals && daysAgo(f.goals) > 45) out.push(`地區目標 ${daysAgo(f.goals)} 天沒更新`);
+  return out;
+}
+// 只給區男子部長、區男子部企劃長：登入申請、登入狀況、該匯入的提醒
+function adminCard() {
+  if (!live() || !auth.admin) return '';
+  const n = (auth.apps || []).length, st = staleList();
+  return `<section class="sec"><div class="card" style="border:2px solid var(--ink);display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">管理（只有區男子部長、區企劃長看得到）</b>
+   ${st.map(t => `<div style="background:#FFF4D1;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700">⚠ ${esc(t)}</div>`).join('')}
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="chip ${n ? 'on' : ''}" href="#approve" style="justify-content:center;font-size:14px">登入申請${n ? ' ' + n : ''}</a><a class="chip" href="#logins" style="justify-content:center;font-size:14px">登入狀況</a></div></div></section>`;
+}
+/* ---------- 登入狀況 ---------- */
+pages.logins = () => {
+  const st = pages.logins.st || (pages.logins.st = { t: 0, q: '', data: null, busy: false });
+  if (live() && auth.admin && !st.data && !st.busy) { st.busy = true; appApi({ action: 'admin_logins' }, '').then(() => {}); }
+  const d = st.data;
+  const q = st.q.trim();
+  const users = d ? d.users.filter(u => !q || (u.name + u.email + u.unit + u.role).includes(q)) : [];
+  const never = users.filter(u => !u.last), seen = users.filter(u => u.last).sort((a, b) => b.last.localeCompare(a.last));
+  const den = d ? d.denied.filter(x => !q || x.email.includes(q)) : [];
+  const tabs = [['還沒登入過', never.length], ['登入過', seen.length], ['被擋下的', den.length]];
+  const urow = u => `<div class="row"><div class="main"><b>${esc(u.name || '（沒填姓名）')} <span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(u.role || '')}</span></b><small style="word-break:break-all">${esc(u.email)}${u.unit ? '・' + esc(u.unit) : ''}${u.scope ? '・範圍 ' + esc(u.scope) : ''}</small></div>${u.last ? `<small style="text-align:right;flex:none;color:var(--mute)">${esc(u.last.slice(5))}<br>${u.n} 次</small>` : ''}</div>`;
+  const drow = x => `<div class="row"><div class="main"><b style="word-break:break-all;font-size:15px">${esc(x.email)}</b><small>最近 ${esc(x.last)}・試了 ${x.n} 次${x.app ? '・申請' + esc(x.app) : '・沒送申請'}</small></div></div>`;
+  return `${head('home', '登入狀況')}
+  ${title('LOGINS', '', '登入', '狀況', '誰開通了、誰登入過、誰被擋在外面。')}${gate()}
+  ${!live() ? '' : !auth.admin ? '<p class="card" style="margin:16px 20px 0">只有區男子部長、區男子部企劃長看得到這頁。</p>' : !d ? '<p class="card" style="margin:16px 20px 0">讀取中…</p>' : `
+  <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+   <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px">${d.users.length}</span><div style="font-size:13px">已開通</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${d.users.filter(u => u.last).length}</span><div style="font-size:13px">登入過</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${d.users.filter(u => !u.last).length}</span><div style="font-size:13px">還沒登入</div></div></div>
+  <div style="padding:14px 20px 0"><input class="search" id="lq" type="search" placeholder="搜尋姓名、Gmail、單位" value="${esc(st.q)}" aria-label="搜尋"></div>
+  <div class="tabs" style="grid-template-columns:repeat(3,minmax(0,1fr))">${tabs.map(([t, n], i) => `<button class="${st.t === i ? 'on' : ''}" data-lt="${i}">${t} ${n}</button>`).join('')}</div>
+  <section class="sec"><div class="list">${(st.t === 0 ? never.map(urow) : st.t === 1 ? seen.map(urow) : den.map(drow)).join('') || '<p style="padding:16px;color:var(--mute)">沒有。</p>'}</div>
+  ${st.t === 2 ? '<p class="note" style="padding:0">被擋下的人如果有送申請，可以到「登入申請」核准；沒送的，請他登入後填申請，或直接加進登入名單。</p>' : st.t === 0 ? '<p class="note" style="padding:0">可以私訊提醒他們：打開網站，用這個 Gmail 按「登入」。</p>' : ''}</section>`}`;
+};
 /* ---------- 加到手機桌面 ---------- */
 let a2hsEv = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); a2hsEv = e; if ((location.hash || '#home') === '#home') rerender(); });
@@ -702,9 +751,10 @@ async function appApi(body, okMsg) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
     const j = await r.json();
+    if (body.action === 'admin_logins') { const st = pages.logins.st; st.busy = false; if (j.ok) st.data = { users: j.users || [], denied: j.denied || [] }; else { toast(j.error === 'no_permission' ? '只有區男子部長、區企劃長看得到' : '讀不到（' + j.error + '）'); st.data = { users: [], denied: [] }; } return rerender(); }
     if (Array.isArray(j.apps)) { auth.apps = j.apps; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.apps = j.apps; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
     toast(j.ok ? okMsg : j.error === 'changed' ? '這筆申請已經有人處理了' : j.error === 'no_permission' ? '只有區男子部長、區企劃長可以核准' : '沒成功（' + j.error + '）');
-  } catch (e) { toast('網路有問題，請再試一次'); }
+  } catch (e) { toast('網路有問題，請再試一次'); if (body.action === 'admin_logins') pages.logins.st.busy = false; }
   rerender();
 }
 function decideApp(f, ok) {
@@ -777,7 +827,7 @@ navBg?.addEventListener('click', () => setMore(false));
 nav.addEventListener('click', e => { if (e.target.closest('a')) setMore(false); });
 let lastY = scrollY;
 addEventListener('scroll', () => { const y = scrollY; if (!nav.classList.contains('open')) nav.classList.toggle('hide', y > lastY + 4 && y > 120); if (y < lastY - 4 || y < 120) nav.classList.remove('hide'); lastY = y; }, { passive: true });
-addEventListener('hashchange', () => { if (location.hash === '#fire') delete pages.fire.st; render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { if (location.hash === '#fire') delete pages.fire.st; if (location.hash === '#logins') delete pages.logins.st; render(); scrollTo(0, 0); });
 
 app.addEventListener('click', e => {
   const bk = e.target.closest('[data-evback]');
@@ -801,6 +851,7 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
+  if (d.lt !== undefined) { pages.logins.st.t = +d.lt; return rerender(); }
   if (t.id === 'a2hsOff') { store.set('a2hsOff', 1); return rerender(); }
   if (t.id === 'a2hsGo' && a2hsEv) { a2hsEv.prompt(); a2hsEv.userChoice.finally(() => { a2hsEv = null; rerender(); }); return; }
   if (d.apno) { if (confirm('確定拒絕這位的申請？')) appApi({ action: 'app_no', email: d.apno }, '已拒絕'); return; }
@@ -832,8 +883,8 @@ app.addEventListener('change', e => {
 });
 app.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq') {
-    const st = t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : pages.roster.st; st.q = t.value;
+  if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq' || t.id === 'lq') {
+    const st = t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : t.id === 'lq' ? pages.logins.st : pages.roster.st; st.q = t.value;
     const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
   }
 });
