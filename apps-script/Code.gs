@@ -117,7 +117,7 @@ function handle_(req) {
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
   markLogin_(ss, idx);
-  try { backupNow(false); } catch (e) {}
+  try { backupNow(false); } catch (e) {} try { attSummaryMaybe_(ss); } catch (e) {}
   const people = rows.map(r => {
     const p = {
       name: pick_(r, ['姓名']),
@@ -425,16 +425,30 @@ function checkin_(ss, req, me, rows, inScope) {
     });
     del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add);
-    if (add.length || del.length) { try { attSummary_(ss); } catch (e) {} }
-    return { ok: true, added: add.length, removed: del.length, skipped: skipped, skippedNames: skippedNames, recs: readRecs_(ss, inScope) };
+    if (add.length || del.length) PropertiesService.getScriptProperties().setProperty('att_dirty', '1');
+    var out = { ok: true, added: add.length, removed: del.length, skipped: skipped, skippedNames: skippedNames, recs: readRecs_(ss, inScope) };
   } finally { lock.releaseLock(); }
+  attSummaryMaybe_(ss);
+  return out;
+}
+// 出席總表、個人出席表：點名鎖放開以後才重排；30 秒內最多一次，同時只有一個人在排（其他人直接略過，下次再排）
+function attSummaryMaybe_(ss) {
+  const pr = PropertiesService.getScriptProperties();
+  if (pr.getProperty('att_dirty') !== '1') return;
+  if (Date.now() - Number(pr.getProperty('att_sum_at') || 0) < 30000) return;
+  const cache = CacheService.getScriptCache();
+  if (cache.get('att_sum_busy')) return;
+  cache.put('att_sum_busy', '1', 120);
+  try { pr.setProperty('att_dirty', '0'); pr.setProperty('att_sum_at', String(Date.now())); attSummary_(ss); }
+  catch (e) { pr.setProperty('att_dirty', '1'); }
+  finally { cache.remove('att_sum_busy'); }
 }
 
 /**
  * 「出席總表」分頁：每場活動一列，最新的在最上面。每次點名後自動重排，不要手動改這個分頁（改了下次會被蓋掉）。
  * 想重排也可以在編輯器選 rebuildAttSummary 按執行。
  */
-function rebuildAttSummary() { attSummary_(SpreadsheetApp.getActiveSpreadsheet()); }
+function rebuildAttSummary() { PropertiesService.getScriptProperties().setProperty('att_sum_at', String(Date.now())); PropertiesService.getScriptProperties().setProperty('att_dirty', '0'); attSummary_(SpreadsheetApp.getActiveSpreadsheet()); }
 function attSummary_(ss) {
   const recs = readTab_(ss, '出席紀錄').map(r => ({ d: dateOf_(r['日期']), ev: String(pick_(r, ['活動'])).replace(/\s+/g, ' ').trim(), name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) })).filter(r => r.d && r.ev && r.name);
   const g = {};
