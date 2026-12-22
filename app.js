@@ -823,6 +823,23 @@ function showTour(i) {
   v.querySelector('#tourNext').onclick = () => showTour(i + 1);
   v.querySelector('#tourSkip').onclick = () => showTour(TOUR.length);
 }
+/* ---------- 有新版就更新（手機、加到桌面的也一樣）：切回網站時檢查；正在填東西就不自動重整 ---------- */
+let verBusy = 0;
+async function checkVer() {
+  if (verBusy || !window.APP_VER) return; verBusy = 1;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
+    if (j && j.v && j.v !== window.APP_VER) {
+      const go = () => location.replace(location.pathname + '?v=' + j.v + location.hash);
+      const ae = document.activeElement, typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+      const quiet = !typing && !document.getElementById('docView') && !document.getElementById('tour') && !/^#(attend|encourage|approve)/.test(location.hash);
+      if (quiet) return go();
+      if (!document.getElementById('newVer')) { const b = document.createElement('button'); b.id = 'newVer'; b.className = 'newver'; b.textContent = '網站有新版，點這裡更新'; b.onclick = go; document.body.appendChild(b); }
+    }
+  } catch (e) {} finally { verBusy = 0; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVer(); });
+setTimeout(checkVer, 3000); setInterval(checkVer, 30 * 60 * 1000);
 /* ---------- 加到手機桌面 ---------- */
 let a2hsEv = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); a2hsEv = e; if ((location.hash || '#home') === '#home') rerender(); });
@@ -915,7 +932,7 @@ function render() {
 }
 function rerender() { const y = scrollY; render(); scrollTo(0, y); }
 /* ---------- 手機底部選單：4 個常用＋「更多」，往下捲自動收起 ---------- */
-const NAV_IC = { home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', encourage: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>', roster: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/>', files: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', meetings: '<path d="M4 5h16v10H9l-5 4z"/>', attend: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', fire: '<path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/>', students: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', sokaban: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/>', org: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>', more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>' };
+const NAV_IC = { trend: '<path d="M4 19h16"/><path d="M6 15l4-5 3 3 5-7"/>', report: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>', home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', encourage: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>', roster: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/>', files: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', meetings: '<path d="M4 5h16v10H9l-5 4z"/>', attend: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', fire: '<path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/>', students: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', sokaban: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/>', org: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>', more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>' };
 const navSvg = k => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${NAV_IC[k] || ''}</svg>`;
 const nav = document.getElementById('nav'), moreBtn = document.getElementById('moreBtn'), navBg = document.getElementById('navBg');
 nav.querySelectorAll('a[data-r]').forEach(a => a.insertAdjacentHTML('afterbegin', navSvg(a.dataset.r)));
