@@ -104,6 +104,7 @@ function handle_(req) {
   if (req.action === 'doc_del') return docDel_(ss, req, me);
   if (req.action === 'hl_save') return hlSave_(ss, req, me);
   if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'admin_logins') return adminLogins_(ss, me);
   if (req.action === 'app_ok' || req.action === 'app_no') return appDecide_(ss, req, me, rows, req.action === 'app_ok');
   if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
@@ -128,7 +129,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, sess: sessMake_(email) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -516,6 +517,46 @@ function appDecide_(ss, req, me, rows, ok) {
     appSheet_(ss).getRange(a.row, 6, 1, 3).setValues([[ok ? '核准' : '拒絕', safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]]);
   } finally { lock.releaseLock(); }
   return { ok: true, apps: readApps_(ss, rows) };
+}
+
+/* ---------- 登入狀況（只給區男子部長、區男子部企劃長） ---------- */
+function adminLogins_(ss, me) {
+  if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
+  const users = readTab_(ss, '登入名單').map(u => ({
+    email: pick_(u, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase(), name: pick_(u, ['姓名']), role: pick_(u, ['職務']),
+    scope: pick_(u, ['範圍', '層級']), unit: [pick_(u, ['本部']), pick_(u, ['支部']), pick_(u, ['地區'])].filter(Boolean).join(' '),
+    last: pick_(u, ['最後登入']), n: Number(pick_(u, ['登入次數'])) || 0
+  })).filter(u => u.email);
+  const ok = new Set(users.map(u => u.email)), den = {};
+  readTab_(ss, '未開通登入').forEach(r => {
+    const e = pick_(r, ['Gmail']).toLowerCase(), t = pick_(r, ['時間']);
+    if (!e || ok.has(e)) return;
+    den[e] = den[e] || { email: e, n: 0, last: '' }; den[e].n++; if (t > den[e].last) den[e].last = t;
+  });
+  const apps = {}; try { appRows_(ss).forEach(a => { apps[a.email] = a.st; }); } catch (e) {}
+  return { ok: true, users: users, denied: Object.values(den).map(d => Object.assign(d, { app: apps[d.email] || '' })).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 100) };
+}
+
+/* ---------- 資料日期 ----------
+ * 名單、地區目標：內容一有變動就記下那天（存在指令碼屬性），不用自己填日期。
+ * 出席：看「出席」分頁裡最新的月份。
+ */
+function changedOn_(key, rows) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows))).slice(0, 16);
+    const old = String(props.getProperty('fresh_' + key) || '').split('|');
+    if (old[0] === h && old[1]) return old[1];
+    const d = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+    props.setProperty('fresh_' + key, h + '|' + d);
+    return d;
+  } catch (e) { return ''; }
+}
+function freshness_(ss, rows) {
+  let att = '';
+  try { readTab_(ss, '出席').forEach(r => { const m = monthOf_(r['月份']); if (m && m > att) att = m; }); } catch (e) {}
+  const goals = readTab_(ss, '地區目標');
+  return { roster: rows.length ? changedOn_('roster', rows) : '', att: att, goals: goals.length ? changedOn_('goals', goals) : '' };
 }
 
 /* ---------- 座談會表 ----------
