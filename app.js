@@ -157,19 +157,23 @@ const monthCnt = (p, area) => (p.month || 0) + recsOf(p.name, area).filter(r => 
 const mdS = s => +s.slice(5, 7) + '/' + +s.slice(8, 10);
 // 關懷紀錄：登入後從試算表「關懷紀錄」來；這個月有紀錄就算已關心
 const caresOf = p => (auth.cares || []).filter(c => c.name === p.name && strip(c.area) === strip(p.ar0 ?? p.area)).sort((a, b) => (b.d + b.at).localeCompare(a.d + a.at));
-const caredNow = p => { if (live() && auth.cares) { const m = thisMonthStr(); return caresOf(p).some(c => c.d.slice(0, 7) === m); } return !!store.get('cared', {})[p.name + p.area]; };
+const isMark = c => c.kind === '失聯' || c.kind === '恢復';
+const isLost = p => { const c = caresOf(p).filter(isMark).sort((a, b) => b.at.localeCompare(a.at) || b.row - a.row)[0]; return !!c && c.kind === '失聯'; };
+const skipKey = p => p.name + '|' + strip(p.ar0 ?? p.area);
+const skipped = p => store.get('skip5', {})[skipKey(p)] === thisMonthStr();
+const caredNow = p => { if (live() && auth.cares) { const m = thisMonthStr(); return caresOf(p).some(c => !isMark(c) && c.d.slice(0, 7) === m); } return !!store.get('cared', {})[p.name + p.area]; };
 const thisMonthStr = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const needCare = p => !p.leader && (live() ? !p.month && !p.prev : p.last > 14);
 // 目標跟著人：最新一筆有寫目標的紀錄
 const goalsOf = p => caresOf(p).find(c => c.g1 || c.g2) || null;
-const careDue = p => { const c = caresOf(p).find(x => x.next); return !!c && c.next <= ymd(today) && !caresOf(p).some(x => (x.d + x.at) > (c.d + c.at)); };
+const careDue = p => { const cs = caresOf(p).filter(x => !isMark(x)), c = cs.find(x => x.next); return !!c && c.next <= ymd(today) && !cs.some(x => (x.d + x.at) > (c.d + c.at)); };
 // 鼓勵頁先挑 5 位：下次聯絡到期 → 下一層幹部（區→本部→支部→地區）→ 常出席的；地區幹部：到期 → 以前常來最近沒來 → 兩個月沒出席 → 常出席
 function pickFive(pool) {
   const me = auth.me || {}, sc = me.scope || '地區';
   const T = trendData(), hh = p => { const t = T && T.ppl.find(x => x.name === p.name && x.area === p.area); return t ? t.hh : [0, 0, 0, 0, (p.prev || 0), (p.month || 0)]; };
   const sum = p => hh(p).reduce((a, b) => a + b, 0);
   const lastCare = p => { const c = caresOf(p)[0]; return c ? c.d : ''; };
-  const ok = pool.filter(p => p.name !== me.name && (careDue(p) || !caredNow(p)));
+  const ok = pool.filter(p => p.name !== me.name && !isLost(p) && !skipped(p) && (careDue(p) || !caredNow(p)));
   const staffOf = p => (areas.find(a => a.name === p.area && (!a.br || strip(a.br) === strip(p.br))) || {}).staff || 0;
   const nextLv = p => p.leader && (sc === '全區' ? staffOf(p) === 2 : sc === '本部' ? staffOf(p) === 3 : sc === '支部' ? !staffOf(p) && /地區/.test(p.role) : false);
   const lapsed = p => { const h = hh(p), L = h.length - 1; return h.slice(0, L - 1).filter(Boolean).length >= 2 && !h[L - 1] && !h[L]; };
@@ -428,9 +432,10 @@ pages.encourage = () => {
   const brs = [...new Set(inK.map(a => a.staff ? '' : strip(a.br)))];
   const KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
   const pRow = p => {
-    const key = p.name + '|' + p.area, cs = live() && auth.cares ? caresOf(p) : [], last = cs[0], open = st.open === key, d = caredNow(p);
+    const key = p.name + '|' + p.area, cs = live() && auth.cares ? caresOf(p) : [], last = cs.find(c => !isMark(c)), open = st.open === key, d = caredNow(p);
     return `<div class="row" style="flex-wrap:wrap"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc([p.group, p.talent, p.leader ? p.role : ''].filter(Boolean).join('・'))}</small>${p.why ? `<span class="tag ${p.why === '下次聯絡到了' ? 'r' : 'b'}" style="display:inline-block;margin-top:4px">${esc(p.why)}</span>` : needCare(p) ? careTag(p) : ''}${(() => { const g = live() && auth.cares ? goalsOf(p) : null; return g ? `<small class="pgoal">${g.g1 ? `<span><b>挑戰</b>${esc(g.g1)}</span>` : ''}${g.g2 ? `<span><b>祈求</b>${esc(g.g2)}</span>` : ''}</small>` : ''; })()}${last ? `<small style="display:block;margin-top:4px;color:var(--ink)"><span class="tag b" style="font-size:11px">${esc(last.kind)}</span> ${md(parseD(last.d))} ${esc(last.text.slice(0, 40))}${last.text.length > 40 ? '…' : ''}<span style="color:var(--mute)">・${esc(last.by)}</span></small>` : ''}</div>
       ${live() && auth.cares ? `<button class="chip ${d ? 'on' : ''}" data-copen="${esc(key)}" style="font-size:14px;padding:0 12px">${open ? '收起' : d ? '已關心・紀錄' : '寫紀錄'}${cs.length ? ' ' + cs.length : ''}</button>` : `<button class="chip ${d ? 'on' : ''}" data-care="${esc(p.name + p.area)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>`}${telOf(p)}
+      ${p.why && live() && auth.cares ? `<div class="quick5">${st.skip === key ? `<span>先略過：</span><button class="chip" data-q5="skip|${esc(key)}">這個月先略過</button><button class="chip" data-q5="lost|${esc(key)}">失聯了</button><button class="chip" data-q5="no|">取消</button>` : `<button class="chip" data-q5="done|${esc(key)}">✓ 已聯絡</button><button class="chip" data-q5="ask|${esc(key)}">略過</button>`}</div>` : ''}${isLost(p) && !p.why ? `<span class="tag" style="background:#F2F4F7;color:var(--mute)">失聯</span>` : ''}
       ${open ? `<div style="flex-basis:100%;margin-top:10px"><form class="careForm" data-name="${esc(p.name)}" data-area="${esc(p.ar0 ?? p.area)}" style="display:grid;gap:8px;background:#F6F7FB;border-radius:14px;padding:12px">
         <div style="display:flex;gap:6px;flex-wrap:wrap">${KINDS.map((x, i) => `<label class="chip" style="font-size:14px;padding:0 12px;cursor:pointer"><input type="radio" name="kind" value="${x}" ${i === 0 ? 'checked' : ''} style="margin-right:4px">${x}</label>`).join('')}<input type="date" name="d" value="${ymd(today)}" style="margin-left:auto;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit"></div>
         <textarea name="text" rows="3" maxlength="1000" placeholder="聊了什麼？近況、心情、需要的協助、下次約定…" style="width:100%;border-radius:12px;border:1.5px solid #E4E7EC;padding:10px;font:inherit;resize:vertical"></textarea>
@@ -451,7 +456,8 @@ pages.encourage = () => {
   ${keys.length > 1 && (!top5 || st.all) ? `<div class="tabs" style="grid-template-columns:repeat(${keys.length},minmax(0,1fr));margin-top:16px">${keys.map(x => `<button class="${x === k ? 'on' : ''}" data-ehq="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
   ${top5 && !st.all ? `<section class="sec"><div class="sechead"><h2>這次先關心這 ${top5.length || 5} 位</h2></div>
    ${top5.length ? `<div class="list">${top5.map(pRow).join('')}</div><p style="margin:8px 2px 0;font-size:13px;color:var(--mute)">寫好一位的紀錄，他就會換成下一位。這個月關心過的不會再出現，除非設的下次聯絡日到了。</p>` : '<p class="card" style="color:var(--mute)">這個月都關心過了，辛苦了！</p>'}
-   <button class="btn ghost" data-eall="1" style="width:100%;margin-top:12px">看全部名單</button></section>` : `${top5 ? '<div style="padding:14px 20px 0"><button class="chip" data-eall="0">← 回到先關心的 5 位</button></div>' : ''}
+   <button class="btn ghost" data-eall="1" style="width:100%;margin-top:12px">看全部名單</button>
+   ${(() => { const sk = myPeople().filter(skipped), lost = myPeople().filter(isLost); return (sk.length ? `<p style="margin:12px 2px 0;font-size:14px;color:var(--mute)">這個月你略過了 ${sk.length} 位：${sk.map(p => `${esc(p.name)} <button class="chip" data-q5="unskip|${esc(p.name + '|' + p.area)}" style="font-size:12px;min-height:28px;padding:0 8px">還原</button>`).join('　')}</p>` : '') + (lost.length ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">失聯名單（${lost.length} 位）<small style="font-weight:400;color:var(--mute)">・同範圍的幹部都看得到，不會再被挑出來</small></summary><div class="list" style="box-shadow:none;margin-top:8px">${lost.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${(() => { const c = caresOf(p).filter(isMark).sort((a, b) => b.at.localeCompare(a.at) || b.row - a.row)[0]; return c ? '・' + esc(mdS(c.d)) + ' ' + esc(c.by) + ' 標記' : ''; })()}</small></div><button class="chip" data-q5="back|${esc(p.name + '|' + p.area)}" style="font-size:14px">恢復聯絡</button></div>`).join('')}</div></details>` : ''); })()}</section>` : `${top5 ? '<div style="padding:14px 20px 0"><button class="chip" data-eall="0">← 回到先關心的 5 位</button></div>' : ''}
   <div style="padding:14px 20px 0"><input class="search" id="eq" value="${esc(st.q)}" placeholder="搜尋名字、組別（張* 找姓張的）" aria-label="搜尋" style="margin:0"></div>
   <div class="chips" style="padding:12px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
   <div style="margin:4px 20px 0">${brs.map(b => { const as = inK.filter(a => (a.staff ? '' : strip(a.br)) === b); const html = as.map(areaBlock).join(''); return html ? `<h3 class="grp" style="margin:18px 0 4px">${b ? esc(b) + '支部' : esc(k === '區級' ? '區幹部' : k + '幹部')}</h3>${html}` : ''; }).join('') || '<p class="card" style="margin-top:12px;color:var(--mute)">這裡沒有符合的人。</p>'}</div>`}
@@ -998,6 +1004,21 @@ app.addEventListener('click', e => {
   if (d.pick !== undefined) { pages.fire.st.pick = +d.pick; render(); return scrollTo(0, 0); }
   if (t.id === 'redeal') { const s = pages.fire.st; s.hand = deal(s.t); s.pick = -1; render(); return scrollTo(0, 0); }
   if (t.id === 'copyq') { const s = pages.fire.st, q = s.hand[s.pick]; if (!q) return; navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
+  if (d.q5) {
+    const [act, ...rest] = d.q5.split('|'), key = rest.join('|'), st = pages.encourage.st;
+    const p = myPeople().find(x => x.name + '|' + x.area === key);
+    if (act === 'no') { st.skip = ''; return rerender(); }
+    if (act === 'ask') { st.skip = key; return rerender(); }
+    if (!p) return;
+    const area = p.ar0 ?? p.area;
+    st.skip = '';
+    if (act === 'skip') { const m = store.get('skip5', {}); m[skipKey(p)] = thisMonthStr(); store.set('skip5', m); toast('這個月先略過 ' + p.name + '，下面可以還原'); return rerender(); }
+    if (act === 'unskip') { const m = store.get('skip5', {}); delete m[skipKey(p)]; store.set('skip5', m); toast('已還原'); return rerender(); }
+    if (act === 'done') return careApi({ action: 'care_add', name: p.name, area, kind: '其他', d: ymd(today), text: '已聯絡', next: '' }, '已記下聯絡過 ' + p.name + '，要補寫內容可以按「看全部名單」找他');
+    if (act === 'lost') { if (!confirm('把 ' + p.name + ' 標成失聯？同範圍的幹部都會看到，之後不會再被挑出來。可以在「失聯名單」恢復。')) return; return careApi({ action: 'care_add', name: p.name, area, kind: '失聯', d: ymd(today), text: '', next: '' }, '已標成失聯，可以在失聯名單恢復'); }
+    if (act === 'back') return careApi({ action: 'care_add', name: p.name, area, kind: '恢復', d: ymd(today), text: '', next: '' }, '已恢復，' + p.name + ' 會再出現在要關心的名單');
+    return;
+  }
   if (d.eall !== undefined) { pages.encourage.st.all = d.eall === '1'; pages.encourage.st.open = ''; render(); return scrollTo(0, 0); }
   if (d.ef) { pages.encourage.st.f = d.ef; return rerender(); }
   if (d.ehq) { pages.encourage.st.hq = d.ehq; return rerender(); }

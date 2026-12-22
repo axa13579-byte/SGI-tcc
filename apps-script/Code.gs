@@ -321,7 +321,8 @@ function hlSave_(ss, req, me) {
  */
 // 目前挑戰目標、祈求目標：寫的是被關心那位夥伴的目標，最新一筆有寫的就是他現在的目標
 const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間', '下次聯絡', '目前挑戰目標', '祈求目標'];
-const CARE_KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
+// 失聯／恢復：標記狀態用，不算關心過；最新一筆決定這個人現在是不是失聯
+const CARE_KINDS = ['電訪', '家訪', '見面', '訊息', '其他', '失聯', '恢復'];
 function careSheet_(ss) {
   let sh = ss.getSheetByName('關懷紀錄');
   if (!sh) {
@@ -346,8 +347,13 @@ function readCares_(ss, inScope) {
     })).filter(c => c.d && c.name && inScope(c));
     // 半年內的紀錄，加上每人最新一筆有寫目標的（目標跟著人，不會因為太久沒寫就消失）
     const goalRow = {};
-    all.forEach(c => { if (c.g1 || c.g2) { const k = c.name + '|' + norm_(c.area), o = goalRow[k]; if (!o || c.d + c.at >= o.d + o.at) goalRow[k] = c; } });
-    const keep = {}; Object.keys(goalRow).forEach(k => { keep[goalRow[k].row] = 1; });
+    const lostRow = {};
+    all.forEach(c => {
+      const k = c.name + '|' + norm_(c.area);
+      if (c.g1 || c.g2) { const o = goalRow[k]; if (!o || c.d + c.at >= o.d + o.at) goalRow[k] = c; }
+      if (c.kind === '失聯' || c.kind === '恢復') { const o = lostRow[k]; if (!o || c.at > o.at || (c.at === o.at && c.row > o.row)) lostRow[k] = c; }
+    });
+    const keep = {}; Object.keys(goalRow).forEach(k => { keep[goalRow[k].row] = 1; }); Object.keys(lostRow).forEach(k => { keep[lostRow[k].row] = 1; });
     return all.filter(c => c.d >= from || keep[c.row]).slice(-3000);
   } catch (e) { return []; }
 }
