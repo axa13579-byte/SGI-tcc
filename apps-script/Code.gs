@@ -319,7 +319,8 @@ function hlSave_(ss, req, me) {
  * 看得到的人：範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）；部員看不到，也看不到寫自己的紀錄。
  * 刪除：寫的人自己，或區級。
  */
-const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間', '下次聯絡'];
+// 目前挑戰目標、祈求目標：寫的是被關心那位夥伴的目標，最新一筆有寫的就是他現在的目標
+const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間', '下次聯絡', '目前挑戰目標', '祈求目標'];
 const CARE_KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
 function careSheet_(ss) {
   let sh = ss.getSheetByName('關懷紀錄');
@@ -328,7 +329,9 @@ function careSheet_(ss) {
     sh.getRange(1, 1, 1, CARE_HEAD.length).setValues([CARE_HEAD]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
     sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(7, 360);
   }
-  if (String(sh.getRange(1, 10).getDisplayValue()).trim() !== '下次聯絡') sh.getRange(1, 10).setValue('下次聯絡').setFontWeight('bold');
+  if (sh.getMaxColumns() < CARE_HEAD.length) sh.insertColumnsAfter(sh.getMaxColumns(), CARE_HEAD.length - sh.getMaxColumns());
+  const h = sh.getRange(1, 1, 1, CARE_HEAD.length).getDisplayValues()[0];
+  CARE_HEAD.forEach((k, i) => { if (i >= 9 && String(h[i]).trim() !== k) sh.getRange(1, i + 1).setValue(k).setFontWeight('bold'); });
   return sh;
 }
 function readCares_(ss, inScope) {
@@ -336,10 +339,16 @@ function readCares_(ss, inScope) {
     const sh = ss.getSheetByName('關懷紀錄');
     if (!sh || sh.getLastRow() < 2) return [];
     const from = Utilities.formatDate(new Date(Date.now() - 180 * 864e5), TZ, 'yyyy-MM-dd');
-    return sh.getRange(2, 1, sh.getLastRow() - 1, CARE_HEAD.length).getDisplayValues().map((r, i) => ({
+    const all = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(CARE_HEAD.length, sh.getMaxColumns())).getDisplayValues().map((r, i) => ({
       row: i + 2, d: dateOf_(r[0]), name: String(r[1]).trim(), hq: String(r[2]).trim(), br: String(r[3]).trim(), area: String(r[4]).trim(),
-      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim(), next: dateOf_(r[9]) || ''
-    })).filter(c => c.d && c.name && c.d >= from && inScope(c)).slice(-3000);
+      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim(), next: dateOf_(r[9]) || '',
+      g1: String(r[10] || '').trim(), g2: String(r[11] || '').trim()
+    })).filter(c => c.d && c.name && inScope(c));
+    // 半年內的紀錄，加上每人最新一筆有寫目標的（目標跟著人，不會因為太久沒寫就消失）
+    const goalRow = {};
+    all.forEach(c => { if (c.g1 || c.g2) { const k = c.name + '|' + norm_(c.area), o = goalRow[k]; if (!o || c.d + c.at >= o.d + o.at) goalRow[k] = c; } });
+    const keep = {}; Object.keys(goalRow).forEach(k => { keep[goalRow[k].row] = 1; });
+    return all.filter(c => c.d >= from || keep[c.row]).slice(-3000);
   } catch (e) { return []; }
 }
 function careAdd_(ss, req, me, rows, inScope) {
@@ -354,7 +363,7 @@ function careAdd_(ss, req, me, rows, inScope) {
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try {
     const next = dateOf_(req.next) || '';
-    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), next]);
+    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), next, safe_(req.g1, 200), safe_(req.g2, 200)]);
   } finally { lock.releaseLock(); }
   return { ok: true, cares: readCares_(ss, inScope) };
 }
