@@ -79,7 +79,7 @@ function applyLive(j) {
       const k = p.br ? strip(p.br) + '支部幹部' : p.hq ? strip(p.hq) + '本部幹部' : '區幹部';
       a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1, staff: p.br ? 3 : p.hq ? 2 : 1 });
     } else if (!a) { const k = strip(p.area) || '未分'; a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1 }); }
-    a.people.push({ name: p.name, role: p.role || '部員', leader: isLeader(p.role), group: p.group || '', talent: p.talent || '', age: p.age || '', tel: p.tel || '', month: p.month || 0, prev: p.prev || 0 });
+    a.people.push({ name: p.name, role: p.role || '部員', leader: isLeader(p.role), group: p.group || '', talent: p.talent || '', age: p.age || '', tel: p.tel || '', h: p.h || null, month: p.month || 0, prev: p.prev || 0 });
   });
   const ex = Object.values(extra);
   ex.filter(a => a.staff).sort((x, y) => x.staff - y.staff).reverse().forEach(a => areas.unshift(a));
@@ -94,7 +94,7 @@ function applyLive(j) {
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
   auth.goals = j.goals || null;
-  auth.apps = Array.isArray(j.apps) ? j.apps : null; auth.admin = !!j.admin; auth.fresh = j.fresh || null;
+  auth.apps = Array.isArray(j.apps) ? j.apps : null; auth.admin = !!j.admin; auth.docAdmin = 'admin' in j ? !!j.admin : j.me.scope === '全區'; auth.fresh = j.fresh || null; auth.trend = j.trend || null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
@@ -128,7 +128,7 @@ async function signIn(token, remembered) {
     } else {
       if (j.sess) { token = j.sess; try { localStorage.setItem('zq_sess', j.sess); } catch (e) {} }
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
-      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email));
+      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
     }
   } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請稍後再試。'; }
   rerender();
@@ -261,7 +261,7 @@ pages.home = () => {
   ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
     ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
-  </div></section>
+  </div>${live() ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px"><a class="chip" href="#trend" style="justify-content:center;font-size:14px">出席趨勢</a>${isLeader(auth.me.role) || auth.me.scope === '全區' ? '<a class="chip" href="#report" style="justify-content:center;font-size:14px">開會報告</a>' : ''}<button class="chip" id="tourOpen" style="justify-content:center;font-size:14px">使用教學</button></div>` : ''}</section>
   <section class="sec"><div class="sechead"><h2>座談會週</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>
     <a class="banner" href="#meetings" style="margin:0;width:100%">${meetWeek()}</a></section>
   ${goalBlock(goals)}`;
@@ -746,6 +746,83 @@ pages.logins = () => {
   <section class="sec"><div class="list">${(st.t === 0 ? never.map(urow) : st.t === 1 ? seen.map(urow) : den.map(drow)).join('') || '<p style="padding:16px;color:var(--mute)">沒有。</p>'}</div>
   ${st.t === 2 ? '<p class="note" style="padding:0">被擋下的人如果有送申請，可以到「登入申請」核准；沒送的，請他登入後填申請，或直接加進登入名單。</p>' : st.t === 0 ? '<p class="note" style="padding:0">可以私訊提醒他們：打開網站，用這個 Gmail 按「登入」。</p>' : ''}</section>`}`;
 };
+/* ---------- 出席趨勢 ---------- */
+// 每人每月出席次數 = 學會系統匯出的「出席」＋網站上點名的紀錄
+function trendData() {
+  const T = live() && auth.trend; if (!T || !T.months) return null;
+  const M = T.months, recM = {};
+  const ppl = myPeople().map(p => { const h = M.map((m, i) => ((p.h || [])[i] || 0) + recsOf(p.name, p.area).filter(r => r.d.startsWith(m)).length); h.forEach((n, i) => { if (n) recM[M[i]] = 1; }); return Object.assign({}, p, { hh: h }); });
+  const have = new Set([...(T.have || []), ...Object.keys(recM)]);
+  const missing = M.slice(0, -1).filter(m => !have.has(m));
+  return { M, ppl, have, missing };
+}
+const mLabel = m => (+m.slice(5)) + '月';
+pages.trend = () => {
+  const D = trendData();
+  const body = !D ? '' : (() => {
+    const { M, ppl, missing } = D, L = M.length - 1;
+    const areaRows = myAreas().filter(a => !a.staff && !a.extra || a.people.length).map(a => { const ps = ppl.filter(p => p.area === a.name && (!a.br || strip(p.br) === strip(a.br))); return { a, n: ps.length, c: M.map((_, i) => ps.filter(p => p.hh[i] > 0).length) }; }).filter(r => r.n);
+    const max = Math.max(1, ...areaRows.flatMap(r => r.c));
+    const tot = M.map((_, i) => ppl.filter(p => p.hh[i] > 0).length);
+    const delta = r => r.c[L - 1] - r.c[L - 2];
+    const lapsed = ppl.filter(p => p.hh.slice(0, L - 1).filter(n => n > 0).length >= 2 && !p.hh[L - 1] && !p.hh[L]).sort((x, y) => y.hh.reduce((a, b) => a + b, 0) - x.hh.reduce((a, b) => a + b, 0));
+    const bars = c => `<span class="tbars" aria-hidden="true">${c.map((n, i) => `<i style="height:${Math.max(2, Math.round(n / max * 28))}px;${i === L ? 'opacity:.45' : ''}"></i>`).join('')}</span>`;
+    return `${missing.length ? `<p class="card" style="margin:16px 20px 0;background:#FFF4D1;font-size:14px"><b>資料還不完整：</b>缺 ${missing.map(mLabel).join('、')} 的出席資料。請到學會系統匯出這幾個月的出席.csv，匯入「出席」分頁（附加，不要取代），趨勢才會準。</p>` : ''}
+    <section class="sec"><div class="sechead"><h2>每月有出席的人數</h2><small style="color:var(--mute)">${mLabel(M[L])}還沒過完</small></div>
+     <div class="card" style="padding:12px 14px"><div class="trow th"><span>地區</span>${M.map(m => `<span>${mLabel(m)}</span>`).join('')}<span>增減</span></div>
+     <div class="trow tot"><b>合計（${ppl.length} 人）</b>${tot.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}<span class="${tot[L - 1] - tot[L - 2] >= 0 ? 'up' : 'dn'}">${tot[L - 1] - tot[L - 2] >= 0 ? '▲' : '▼'}${Math.abs(tot[L - 1] - tot[L - 2])}</span></div>
+     ${areaRows.map(r => `<div class="trow"><span><b>${esc(aName(strip(r.a.name)))}</b>${bars(r.c)}</span>${r.c.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}<span class="${delta(r) >= 0 ? 'up' : 'dn'}">${delta(r) === 0 ? '—' : (delta(r) > 0 ? '▲' : '▼') + Math.abs(delta(r))}</span></div>`).join('')}
+     <p style="margin:8px 0 0;font-size:12px;color:var(--mute)">增減＝${mLabel(M[L - 1])}比${mLabel(M[L - 2])}。</p></div></section>
+    <section class="sec"><div class="sechead"><h2>以前常來、最近沒來</h2><span class="tag r">${lapsed.length} 位</span></div>
+     <p style="margin:0 0 8px;font-size:13px;color:var(--mute)">${mLabel(M[0])}到${mLabel(M[L - 2])}至少來過 2 個月，但${mLabel(M[L - 1])}、${mLabel(M[L])}都沒來。優先關心他們。</p>
+     <div class="list">${lapsed.slice(0, 60).map(p => `<a class="row" href="#encourage" style="color:var(--ink)"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${p.group ? '・' + esc(p.group) : ''}</small></div><span style="font-size:12px;color:var(--mute);white-space:nowrap">${p.hh.map(n => n ? '●' : '○').join('')}</span></a>`).join('') || '<p style="padding:14px;color:var(--mute)">沒有，很好！</p>'}</div></section>`;
+  })();
+  return `${head('home', '出席趨勢')}
+  ${title('TREND', '', '出席', '趨勢', '最近 6 個月，各地區有出席的人數。')}${gate()}
+  ${live() && !D ? '<p class="card" style="margin:16px 20px 0">後台更新後就看得到。</p>' : body}`;
+};
+/* ---------- 開會用的一頁報告（只有統計數字，沒有姓名電話） ---------- */
+pages.report = () => {
+  if (!live()) return `${head('home', '開會報告')}${title('REPORT', '', '開會', '報告', '登入後看得到你範圍的統計。')}${gate()}`;
+  const D = trendData(), M = D ? D.M : [], L = M.length - 1;
+  const g = auth.goals && auth.goals.goals || [], sign = auth.goals ? auth.goals.sign : null;
+  const ppl = D ? D.ppl : myPeople();
+  const careOn = Array.isArray(auth.cares);
+  const need = ppl.filter(needCare), cared = careOn ? need.filter(caredNow).length : 0;
+  const areasR = myAreas().filter(a => !a.staff && !a.extra || a.people.length).map(a => { const ps = ppl.filter(p => p.area === a.name && (!a.br || strip(p.br) === strip(a.br))); const nd = ps.filter(needCare); return { name: aName(strip(a.name)), n: ps.length, last: D ? ps.filter(p => p.hh[L - 1] > 0).length : 0, cur: D ? ps.filter(p => p.hh[L] > 0).length : ps.filter(p => p.month).length, need: nd.length, cared: careOn ? nd.filter(caredNow).length : 0 }; }).filter(r => r.n);
+  const pct = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
+  const now = new Date();
+  return `<div class="report">
+  <div class="rp-head"><div><small>${esc(D_SET().year)}・${esc(D_SET().theme)}</small><h1>${esc(role.title)} 男子部報告</h1><p>${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日・共 ${ppl.length} 人</p></div><div class="rp-btns noprint"><button class="btn" id="rpPrint">列印／存成 PDF</button><a class="chip" href="#home" style="justify-content:center;align-items:center;display:flex">回首頁</a></div></div>
+  ${g.length || sign != null ? `<h2>廣布目標</h2><div class="rp-grid">${g.map(x => `<div class="rp-k"><span>${esc(x.n)}</span><b>${x.a}<small> / ${x.g}</small></b><i><em style="width:${x.g ? Math.min(100, Math.round(x.a / x.g * 100)) : 0}%"></em></i><small>${pct(x.a, x.g)}</small></div>`).join('')}${sign != null ? `<div class="rp-k"><span>今年新簽卡</span><b>${sign}<small> 人</small></b></div>` : ''}</div>` : ''}
+  <h2>出席與關懷</h2>
+  <div class="rp-grid">${D ? `<div class="rp-k"><span>${mLabel(M[L - 1])}有出席</span><b>${ppl.filter(p => p.hh[L - 1] > 0).length}<small> 人</small></b><small>${pct(ppl.filter(p => p.hh[L - 1] > 0).length, ppl.length)}</small></div><div class="rp-k"><span>${mLabel(M[L])}到目前</span><b>${ppl.filter(p => p.hh[L] > 0).length}<small> 人</small></b></div>` : ''}
+   <div class="rp-k"><span>兩個月沒出席</span><b>${need.length}<small> 人</small></b></div>${careOn ? `<div class="rp-k"><span>本月已關心</span><b>${cared}<small> / ${need.length}</small></b><small>${pct(cared, need.length)}</small></div>` : ''}</div>
+  <table class="rp-t"><thead><tr><th>地區</th><th>人數</th>${D ? `<th>${mLabel(M[L - 1])}出席</th>` : ''}<th>${D ? mLabel(M[L]) : '本月'}出席</th><th>待關心</th>${careOn ? '<th>已關心</th>' : ''}</tr></thead>
+   <tbody>${areasR.map(r => `<tr><td>${esc(r.name)}</td><td>${r.n}</td>${D ? `<td>${r.last}</td>` : ''}<td>${r.cur}</td><td>${r.need}</td>${careOn ? `<td>${r.cared}</td>` : ''}</tr>`).join('')}</tbody></table>
+  ${D && D.missing.length ? `<p class="rp-note">註：缺 ${D.missing.map(mLabel).join('、')} 的出席資料。</p>` : ''}
+  <p class="rp-note">資料：學會系統匯出${auth.fresh && auth.fresh.roster ? '（名單 ' + esc(mdS(auth.fresh.roster)) + '）' : ''}＋網站點名、關懷紀錄。本頁只有統計數字。</p></div>`;
+};
+const D_SET = () => (window.DATA && window.DATA.settings) || {};
+/* ---------- 第一次登入的簡單教學 ---------- */
+const TOUR = [
+  ['歡迎來到中區男子部網站', '首頁有「下一場」活動、要關心的人、今天的火種。往下捲還有座談會週和廣布目標。', '#home'],
+  ['名單和點名', '「名單」看得到你範圍裡的每一位。活動當天到「活動點名」打勾，出席就會記下來。', '#roster'],
+  ['鼓勵和關懷紀錄', '「鼓勵」列出兩個月沒出席的人。打完電話、家訪完，按「寫紀錄」記下來，還可以設定下次聯絡的日子。', '#encourage'],
+  ['放到手機桌面', '把網站加到手機桌面，就能像 App 一樣打開；同一支手機 30 天內不用再登入。', '#home']
+];
+function showTour(i) {
+  const old = document.getElementById('tour'); if (old) old.remove();
+  if (i >= TOUR.length) { store.set('tour1', 1); return; }
+  const [t, d, h] = TOUR[i];
+  const v = document.createElement('div'); v.id = 'tour'; v.className = 'docview';
+  v.innerHTML = `<div class="tourbox" role="dialog" aria-modal="true" aria-labelledby="tourT"><div class="tour-dots">${TOUR.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div><h2 id="tourT">${t}</h2><p>${d}</p>
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><button class="chip" id="tourSkip" style="justify-content:center">略過</button><button class="btn" id="tourNext">${i === TOUR.length - 1 ? '開始使用' : '下一步'}</button></div></div>`;
+  document.body.appendChild(v);
+  if (location.hash !== h) location.hash = h;
+  v.querySelector('#tourNext').onclick = () => showTour(i + 1);
+  v.querySelector('#tourSkip').onclick = () => showTour(TOUR.length);
+}
 /* ---------- 加到手機桌面 ---------- */
 let a2hsEv = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); a2hsEv = e; if ((location.hash || '#home') === '#home') rerender(); });
@@ -801,12 +878,12 @@ pages.files = () => {
   const st = pages.files.st || (pages.files.st = { lv: '全部' });
   const seen = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
   const months = [...new Set(seen.map(d => d.month))];
-  const admin = liveDocs() ? auth.me.scope === '全區' : role.lvl === 0;
+  const admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0;
   return `${head('home', '資料')}
   ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
   ${roleSelect()}
-  ${hlCards(0)}
-  ${admin ? `<section class="sec"><form class="card" id="upForm" style="border:2px solid var(--b)"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區級幹部看得到這個上傳區。</p>
+  ${hlCards(0, st.hm)}
+  ${admin ? `<section class="sec"><details class="upwrap"${st.up ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
      <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px"><option>全國區長會資料</option><option>男子部資料</option><option>其他</option></select></label></div>
@@ -814,9 +891,9 @@ pages.files = () => {
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${i ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px"></div>
-    <button class="btn" type="submit" style="width:100%;margin-top:12px">${liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></section>` : ''}
+    <button class="btn" type="submit" style="width:100%;margin-top:12px">${liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
   <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
-  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
+  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
   <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
    ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
@@ -873,6 +950,10 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
+  if (d.hm) { pages.files.st.hm = d.hm; return rerender(); }
+  if (t.id === 'todoEdit') return editTodo(t.dataset.m);
+  if (t.id === 'rpPrint') return print();
+  if (t.id === 'tourOpen') return showTour(0);
   if (d.nx) { const f = t.closest('form'), inp = f && f.querySelector('input[name=next]'); if (inp) inp.value = ymd(addD(today, +d.nx)); return; }
   if (d.lt !== undefined) { pages.logins.st.t = +d.lt; return rerender(); }
   if (t.id === 'a2hsOff') { store.set('a2hsOff', 1); return rerender(); }
@@ -1042,7 +1123,7 @@ async function viewDoc(id) {
     const old = document.getElementById('docView'); if (old) old.remove();
     const pdf = /pdf/.test(mime) || /\.pdf$/i.test(x.name), img = /^image\//.test(mime);
     const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
-    v.innerHTML = `<div class="dvbox"><div class="dvh"><b>${esc(x.name)}</b><a class="chip" href="${url}" download="${esc(x.name)}" style="display:flex;align-items:center;font-size:14px">下載</a>${pdf ? `<a class="chip" href="${url}" target="_blank" rel="noopener" style="display:flex;align-items:center;font-size:14px">新分頁開</a>` : ''}${pdf && auth.me && auth.me.scope === '全區' ? `<button class="chip on" data-dhl="${esc(id)}" style="font-size:14px">整理重點</button>` : ''}<button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
+    v.innerHTML = `<div class="dvbox"><div class="dvh"><b>${esc(x.name)}</b><a class="chip" href="${url}" download="${esc(x.name)}" style="display:flex;align-items:center;font-size:14px">下載</a>${pdf ? `<a class="chip" href="${url}" target="_blank" rel="noopener" style="display:flex;align-items:center;font-size:14px">新分頁開</a>` : ''}${pdf && auth.docAdmin ? `<button class="chip on" data-dhl="${esc(id)}" style="font-size:14px">整理重點</button>` : ''}<button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
       <div class="dvb">${pdf ? `<div class="dvpages" id="dvPages"><p style="padding:24px;text-align:center">載入中…</p></div>` : img ? `<img src="${url}" alt="${esc(x.name)}">` : `<p style="padding:24px;text-align:center">這種檔案（Word、PPT 等）手機上不能直接預覽，請按「下載」打開。<br>想讓大家直接看，可以先存成 PDF 再上傳。</p>`}</div></div>`;
     document.body.appendChild(v);
     if (pdf) renderPdf(url, document.getElementById('dvPages'));
@@ -1193,7 +1274,7 @@ async function editHl(id) {
   toast('正在讀 PDF 裡的文字…');
   let fresh = [];
   try { fresh = splitBrief(await pdfText(b.url)); } catch (e) { return toast('這份 PDF 讀不出文字（可能是掃描圖片）'); }
-  const old = (auth.hls || []).filter(h => h.doc === id).map(h => ({ t: h.t, c: h.c, aud: h.aud, on: true }));
+  const old = (auth.hls || []).filter(h => h.doc === id).map(h => ({ t: h.t, c: h.c, aud: h.aud, s: h.s, k: h.k, on: true }));
   // 已發布過：照 PDF 的順序，勾選和給誰看沿用；舊內容沒有表格、新讀到有表格時改用新的
   const hasTb = c => /^\s*\|.*\|\s*$/m.test(c);
   const items = old.length ? fresh.map(f => { const o = old.find(x => x.t === f.t); return o ? Object.assign({}, o, { c: hasTb(f.c) && !hasTb(o.c) ? f.c : o.c }) : Object.assign(f, { on: false }); }).concat(old.filter(o => !fresh.some(f => f.t === o.t))) : fresh;
@@ -1205,13 +1286,14 @@ async function editHl(id) {
     <div class="dvb" style="display:block;background:#fff"><div class="hled">
     <p class="hlhint">網站已經把 PDF 分成 ${items.length} 段，${old.length ? '打勾的是已經發布的。' : '先幫你勾好座談會、廣布目標、年間活動這類大家都要知道的。'}勾選要公開的段落、選給誰看，內容可以直接改，最後按右上角「發布」。登入的人就會在首頁和資料頁看到。</p>
     ${items.map((it, i) => { const g = (it.t.split('｜')[0]); const h = g !== top ? `<h3>${esc(g)}</h3>` : ''; top = g; return h + `<div class="hlit ${it.on ? 'on' : ''}" data-i="${i}"><label class="hlck"><input type="checkbox" ${it.on ? 'checked' : ''}><span>${esc(it.t.split('｜').slice(1).join('｜') || it.t)}</span></label>
-      <div class="hlrow"><select aria-label="給誰看">${HL_AUD.map(([k, d]) => `<option value="${k}" ${it.aud === k ? 'selected' : ''}>給${k}看（${d}）</option>`).join('')}</select></div>
+      <div class="hlrow"><select aria-label="給誰看">${HL_AUD.map(([k, d]) => `<option value="${k}" ${it.aud === k ? 'selected' : ''}>給${k}看（${d}）</option>`).join('')}</select><select class="hlk" aria-label="主題">${HL_TOPIC.map(k => `<option ${(it.k || topicOf(it)) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <label class="hls">一句重點（不用點開就看得到，自動抓的請確認）<input class="hlsum" value="${esc(it.s || autoSum(it.c))}" maxlength="120"></label>
       <details><summary>看內容／修改（${it.c.length} 字）</summary><input class="hlt" value="${esc(it.t)}" aria-label="標題"><textarea class="hlc" rows="8" aria-label="內容">${esc(it.c)}</textarea></details></div>`; }).join('')}
     </div></div></div>`;
   document.body.appendChild(v);
   v.addEventListener('change', e => { const it = e.target.closest('.hlit'); if (it && e.target.type === 'checkbox') it.classList.toggle('on', e.target.checked); });
   v.querySelector('#hlSave').addEventListener('click', async ev => {
-    const out = [...v.querySelectorAll('.hlit')].filter(el => el.querySelector('input[type=checkbox]').checked).map(el => ({ t: el.querySelector('.hlt').value.trim(), c: el.querySelector('.hlc').value.trim(), aud: el.querySelector('select').value })).filter(o => o.t);
+    const out = [...v.querySelectorAll('.hlit')].filter(el => el.querySelector('input[type=checkbox]').checked).map(el => ({ t: el.querySelector('.hlt').value.trim(), c: el.querySelector('.hlc').value.trim(), aud: el.querySelector('select').value, s: el.querySelector('.hlsum').value.trim(), k: el.querySelector('.hlk').value })).filter(o => o.t);
     if (!out.length && !confirm('一段都沒勾，要把這份的重點全部撤下嗎？')) return;
     ev.target.disabled = true; ev.target.textContent = '發布中…';
     const j = await docApi({ action: 'hl_save', doc: id, month: x.month, src: x.name, items: out });
@@ -1238,12 +1320,63 @@ function hlBody(c) {
   end();
   return out.join('');
 }
-function hlCards(max) {
-  const hl = auth.hls || []; if (!live() || !hl.length) return '';
-  const m = hl[0].month, list = hl.filter(h => h.month === m), show = max ? list.slice(0, max) : list;
-  return `<section class="sec"><div class="sechead"><h2>${esc(m.replace('-', '.'))} 傳達重點</h2>${max ? `<a href="#files" style="font-size:14px;font-weight:700">全部 ${list.length} 則 →</a>` : ''}</div><div class="hlcards">
-   ${show.map(h => `<details class="card hlcard"${max ? '' : ''}><summary><span class="tag ${h.aud === '全體' ? 'y' : h.aud === '區級' ? 'r' : 'b'}">${esc(h.aud)}</span><b>${esc(h.t.split('｜').pop())}</b><small>${esc(h.t.includes('｜') ? h.t.split('｜')[0] : h.src)}</small></summary><div class="hlbody">${hlBody(h.c)}</div><small class="hlsrc">出處：${esc(h.src)}</small></details>`).join('')}</div>
-   ${max ? '' : '<p style="font-size:12px;color:var(--mute);margin:8px 2px 0">黃底是提到男子部的句子。</p>'}</section>`;
+const HL_TOPIC = ['座談會', '廣布目標', '活動日程', '其他'];
+const HL_TC = { '座談會': ['#1F4AA8', '#E8EEFB'], '廣布目標': ['#D7263D', '#FDECEE'], '活動日程': ['#8A6500', '#FFF4D1'], '其他': ['#475467', '#F2F4F7'] };
+function topicOf(h) {
+  const x = (h.t || '') + ' ' + String(h.c || '').slice(0, 200);
+  if (/座談/.test(h.t) || /座談會/.test(x) && !/目標/.test(h.t)) return '座談會';
+  if (/目標|廣布|弘教|資料卡|御本尊|My創新|實動|聖教|簽卡/.test(x)) return '廣布目標';
+  if (/日程|行事|年間|活動|會議|研修|總會|大會|\d{1,2}\s*[\/月]\s*\d{1,2}/.test(x)) return '活動日程';
+  return '其他';
+}
+// 一句重點：沒填就從內容抓第一句（跳過表格和很短的行）
+function autoSum(c) {
+  const l = String(c || '').split('\n').map(v => v.trim()).filter(v => v && !/^\|/.test(v) && v.replace(/[\s\d.、()（）一二三四五六七八九十]/g, '').length >= 6)[0] || '';
+  const t = l.replace(/^([（(]?[一二三四五六七八九十\d]+[）)、.．]\s*)+/, '');
+  const m = t.match(/^.{8,60}?[。；;！]/);
+  return (m ? m[0].replace(/[。；;]$/, '') : t.length > 60 ? t.slice(0, 58) + '…' : t);
+}
+const bigNum = h => h.replace(/(\d{1,2}\s*\/\s*\d{1,2}(?:\s*[（(][一二三四五六日][)）])?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d+(?:[.,]\d+)?\s*(?:%|人|名|場|戶|位|件|份))/g, '<b class="hlnum">$1</b>');
+const hlSum = h => h.s || autoSum(h.c);
+function todosOf(m) { return (auth.hls || []).filter(h => h.doc === 'todo:' + m); }
+function hlCards(max, pickM) {
+  const all = auth.hls || []; if (!live()) return '';
+  const admin = !!auth.docAdmin;
+  const months = [...new Set(all.map(h => h.month))].sort().reverse();
+  if (!months.length && !admin) return '';
+  const m = months.includes(pickM) ? pickM : months[0] || thisMonth();
+  const list = all.filter(h => h.month === m && !/^todo:/.test(h.doc)), todo = todosOf(m);
+  const card = h => { const k = h.k || topicOf(h), [c, bg] = HL_TC[k]; return `<details class="card hlcard" style="border-left:6px solid ${c}"><summary><span class="hltop"><span class="tag" style="background:${bg};color:${c}">${k}</span>${h.aud !== '全體' ? `<span class="tag ${h.aud === '區級' ? 'r' : 'b'}">${esc(h.aud)}</span>` : ''}<small>${esc(h.t.includes('｜') ? h.t.split('｜')[0] : '')}</small></span><b>${esc(h.t.split('｜').pop())}</b><span class="hlone">${bigNum(esc(hlSum(h)))}</span><span class="hlmore">看細節</span></summary><div class="hlbody">${hlBody(h.c)}</div><small class="hlsrc">出處：${esc(h.src)}</small></details>`; };
+  const todoBox = todo.length || admin && !max ? `<div class="todo"><div class="todoh"><b>${(+m.slice(5))}月要做的事</b>${admin && !max ? `<button class="chip" id="todoEdit" data-m="${m}" style="font-size:13px;min-height:34px;padding:0 12px">${todo.length ? '修改' : '＋ 寫這個月要做的事'}</button>` : ''}</div>${todo.length ? `<ol>${todo.map(h => `<li>${bigNum(esc(h.t))}${h.aud !== '全體' ? ` <span class="tag ${h.aud === '區級' ? 'r' : 'b'}" style="font-size:11px">${esc(h.aud)}</span>` : ''}</li>`).join('')}</ol>` : '<p style="margin:6px 0 0;font-size:13px;color:var(--mute)">還沒寫。寫三到五條，每條一句：日期、誰、做什麼。</p>'}</div>` : '';
+  if (max) {
+    if (!list.length && !todo.length) return '';
+    return `<section class="sec"><div class="sechead"><h2>${esc(m.replace('-', '.'))} 傳達重點</h2><a href="#files" style="font-size:14px;font-weight:700">全部 ${list.length} 則 →</a></div>${todoBox}<div class="hlcards">${list.slice(0, todo.length ? 2 : max).map(card).join('')}</div></section>`;
+  }
+  const groups = HL_TOPIC.map(k => [k, list.filter(h => (h.k || topicOf(h)) === k)]).filter(g => g[1].length);
+  return `<section class="sec"><div class="sechead"><h2>傳達重點</h2></div>
+   ${months.length > 1 ? `<div class="chips" style="padding:0 0 10px">${months.map(x => `<button class="chip ${x === m ? 'on' : ''}" data-hm="${x}">${esc(x.replace('-', '.'))}</button>`).join('')}</div>` : `<p style="margin:0 0 8px;font-weight:700;color:var(--b)">${esc(m.replace('-', '.'))}</p>`}
+   ${todoBox}
+   ${groups.map(([k, l]) => `<h3 class="hlgh" style="color:${HL_TC[k][0]}">${k}<small>${l.length}</small></h3><div class="hlcards">${l.map(card).join('')}</div>`).join('') || (admin ? '<p style="font-size:14px;color:var(--mute)">這個月還沒整理重點：上傳 PDF 後按「整理重點」。</p>' : '')}
+   ${list.length ? '<p style="font-size:12px;color:var(--mute);margin:8px 2px 0">點卡片看原文和表格。黃底是提到男子部的句子。</p>' : ''}</section>`;
+}
+// 這個月要做的事：每行一條；自動從重點裡抓有日期、提到男子部的句子當草稿
+async function editTodo(m) {
+  const cur = todosOf(m);
+  const guess = () => { const out = []; (auth.hls || []).filter(h => h.month === m && !/^todo:/.test(h.doc)).forEach(h => String(h.c).split('\n').forEach(l => { l = l.trim().replace(/^([（(]?[一二三四五六七八九十\d]+[）)、.．]\s*)+/, ''); if (!/^\|/.test(l) && l.length >= 8 && l.length <= 70 && /\d{1,2}\s*[\/月]\s*\d{1,2}/.test(l) && /男子部|青年|組長|地區/.test(l)) out.push(l); })); return [...new Set(out)].slice(0, 5); };
+  const lines = a => cur.filter(h => h.aud === a).map(h => h.t).join('\n');
+  const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
+  v.innerHTML = `<div class="dvbox" style="max-width:560px;height:auto"><div class="dvh"><b>${(+m.slice(5))}月要做的事</b><button class="chip on" id="tdSave" style="font-size:14px">發布</button><button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
+   <div class="dvb" style="display:block;background:#fff;padding:14px"><p class="hlhint">一行一條，三到五條最好。寫清楚日期、誰要做、做什麼，例如「1/17 那週座談會，組長先確認擔當」。${cur.length ? '' : '下面是網站從重點裡抓的草稿，不一定準，請改過再發布。'}</p>
+   <label class="hls">給全體看<textarea id="tdAll" rows="6">${esc(cur.length ? lines('全體') : guess().join('\n'))}</textarea></label>
+   <label class="hls" style="margin-top:10px">只給幹部看（可以空著）<textarea id="tdLead" rows="3">${esc(lines('幹部'))}</textarea></label></div></div>`;
+  document.body.appendChild(v);
+  v.querySelector('#tdSave').onclick = async ev => {
+    const pick = (id, aud) => v.querySelector(id).value.split('\n').map(x => x.trim()).filter(Boolean).map(t => ({ t: t.slice(0, 100), c: '', aud }));
+    const items = [...pick('#tdAll', '全體'), ...pick('#tdLead', '幹部')].slice(0, 12);
+    ev.target.disabled = true; ev.target.textContent = '發布中…';
+    const j = await docApi({ action: 'hl_save', doc: 'todo:' + m, month: m, src: '這個月要做的事', items });
+    if (j && j.ok) { v.remove(); toast(items.length ? '已發布' : '已清空'); rerender(); } else { ev.target.disabled = false; ev.target.textContent = '發布'; }
+  };
 }
 async function careApi(body, okMsg) {
   try {
