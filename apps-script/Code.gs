@@ -440,6 +440,7 @@ function attSummary_(ss) {
   const g = {};
   recs.forEach(r => { const k = r.d + '|' + r.ev; (g[k] = g[k] || []).push(r); });
   const keys = Object.keys(g).sort().reverse();
+  try { personSheet_(ss, recs, keys); } catch (e) {}
   const head = ['日期', '活動', '人數', '中清本部', '中興本部', '區級／其他', '出席名單（依地區）'];
   const rows = keys.map(k => {
     const rs = g[k], by = {};
@@ -452,6 +453,27 @@ function attSummary_(ss) {
   sh.clearContents();
   sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
   if (rows.length) { sh.getRange(2, 1, rows.length, 1).setNumberFormat('@'); sh.getRange(2, 1, rows.length, head.length).setValues(rows).setVerticalAlignment('top'); sh.getRange(2, 7, rows.length, 1).setWrap(true); }
+}
+/**
+ * 「個人出席表」分頁：名單上每人一列，右邊每場活動一欄（最新的在最左邊），有來就打 ✓。
+ * 跟出席總表一樣，每次點名後整張重寫，不要手動改。最多放最近 150 場。
+ */
+function personSheet_(ss, recs, keys) {
+  const roster = readTab_(ss, '名單').map(r => ({ name: pick_(r, ['姓名']), role: pick_(r, ['職務']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']), grp: pick_(r, ['組', '組別']) })).filter(p => p.name);
+  const ev = keys.slice(0, 150), col = {}; ev.forEach((k, i) => { col[k] = i; });
+  const pk = (n, hq, br, area) => n + '|' + (area ? norm_(area) : '@' + norm_(br) + '@' + norm_(hq));
+  const hit = {};
+  recs.forEach(r => { const i = col[r.d + '|' + r.ev]; if (i === undefined) return; const k = pk(r.name, r.hq, r.br, r.area); (hit[k] = hit[k] || {})[i] = 1; });
+  const head = ['本部', '支部', '地區', '組', '姓名', '職務', '出席場數'].concat(ev.map(k => k.slice(5, 10).replace('-', '/') + ' ' + k.slice(11)));
+  const rows = roster.map(p => { const h = hit[pk(p.name, p.hq, p.br, p.area)] || {}; return [p.hq, p.br, p.area, p.grp, p.name, p.role, Object.keys(h).length].concat(ev.map((_, i) => h[i] ? '✓' : '')); });
+  let sh = ss.getSheetByName('個人出席表');
+  if (!sh) { sh = ss.insertSheet('個人出席表'); }
+  sh.clear();
+  if (sh.getMaxColumns() < head.length) sh.insertColumnsAfter(sh.getMaxColumns(), head.length - sh.getMaxColumns());
+  sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff').setWrap(true).setVerticalAlignment('top');
+  if (rows.length) { sh.getRange(2, 1, rows.length, head.length).setValues(rows); if (ev.length) sh.getRange(2, 8, rows.length, ev.length).setHorizontalAlignment('center'); }
+  sh.setFrozenRows(1); sh.setFrozenColumns(5);
+  if (ev.length) sh.setColumnWidths(8, ev.length, 90);
 }
 
 /** 確認 Google 登入的身分證明是真的、是給這個網站的 */
