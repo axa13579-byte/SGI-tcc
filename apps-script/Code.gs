@@ -55,7 +55,10 @@ function handle_(req) {
   const sheetName = pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '');
   me.listedName = sheetName;
   if (!me.role && !me.hq && !me.br && !me.area && sheetName) {
-    const m = rows.find(r => pick_(r, ['姓名']) === sheetName);
+    // 名單裡同名的人不只一位時，不知道是哪一位，先擋下來（請在登入名單填本部／支部／地區）
+    const ms = rows.filter(r => pick_(r, ['姓名']) === sheetName);
+    if (ms.length > 1) return { ok: false, error: 'same_name', email: email };
+    const m = ms[0];
     if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
   }
   if (!me.scope) me.scope = me.area ? '地區' : me.br ? '支部' : me.hq ? '本部' : '全區';
