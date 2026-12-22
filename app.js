@@ -555,7 +555,7 @@ pages.attsum = () => {
   const sum = list => list.map(rowOf).reduce((s, r) => s.map((v, i) => v + r[i]), [0, 0, 0]);
   const pct = (c, t) => t ? Math.round(c * 100 / t) + '%' : '—';
   const tr = (label, [t, c, x], cls) => `<tr class="${cls || ''}"><th scope="row">${label}</th><td>${t}</td><td>${c}</td><td>${pct(c, t)}</td><td>${x}</td></tr>`;
-  const evs = [...new Set(rs.map(r => r.d + '|' + r.ev))].sort();
+  const evs = [...new Set(rs.map(r => r.d + '|' + evN(r.ev)))].sort().reverse(); // 最新的排最前面
   const hqOfArea = name => { const a = ar.find(x => strip(x.name) === strip(name)); return a ? (a.staff ? '區級' : a.hq) : '其他'; };
   const total = sum(ar);
   st.csv = [['日期', '活動', '姓名', '本部', '支部', '地區'], ...rs.map(r => { const a = ar.find(x => strip(x.name) === strip(r.area)) || {}; return [r.d, r.ev, r.name, a.hq || '', a.br || '', r.area]; })];
@@ -570,7 +570,11 @@ pages.attsum = () => {
    ${hqs.map(h => { const inH = ar.filter(a => (a.staff ? '區級' : a.hq) === h); return inH.map(a => tr(esc(aName(a.name)), rowOf(a))).join('') + (h === '區級' ? '' : tr(esc(h) + ' 小計', sum(inH), 'sub')); }).join('')}
    ${tr('全區合計', total, 'tot')}</tbody></table></div></section>
   <section class="sec"><div class="sechead"><h2>各場活動</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">活動</th>${hqs.filter(h => h !== '區級').map(h => `<th scope="col">${esc(h.replace('本部', ''))}</th>`).join('')}<th scope="col">合計</th></tr></thead><tbody>
-   ${evs.map(k => { const [d, t] = [k.slice(0, 10), k.slice(11)]; const rr = rs.filter(r => r.d === d && r.ev === t); return `<tr><th scope="row">${esc(mdS(d))} ${esc(t)}</th>${hqs.filter(h => h !== '區級').map(h => `<td>${rr.filter(r => hqOfArea(r.area) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`; }).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
+   ${evs.map(k => { const [d, t] = [k.slice(0, 10), k.slice(11)]; const rr = rs.filter(r => r.d === d && evN(r.ev) === evN(t)); return `<tr><th scope="row">${esc(mdS(d))} ${esc(t)}</th>${hqs.filter(h => h !== '區級').map(h => `<td>${rr.filter(r => hqOfArea(r.area) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`; }).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
+  <section class="sec"><div class="sechead"><h2>誰出席了什麼</h2></div>
+   <div class="chips" style="padding:0 0 10px">${[['ev', '按活動看'], ['p', '按人看']].map(([k, t]) => `<button class="chip ${(st.v || 'ev') === k ? 'on' : ''}" data-sv="${k}">${t}</button>`).join('')}</div>
+   ${!rs.length ? '<p class="card" style="color:var(--mute)">這個月還沒有點名紀錄。</p>' : (st.v || 'ev') === 'ev' ? evs.map(k => { const [d, t] = [k.slice(0, 10), k.slice(11)]; const rr = rs.filter(r => r.d === d && evN(r.ev) === evN(t)); const by = {}; rr.forEach(r => { const g = aName(strip(r.area) || '幹部'); (by[g] = by[g] || []).push(r.name); }); return `<details class="card who"><summary><b>${esc(mdS(d))} ${esc(t)}</b><span class="tag b">${rr.length} 人</span></summary>${Object.entries(by).map(([g, ns]) => `<div class="whog"><small>${esc(g)}・${ns.length}</small><div>${ns.map(esc).join('、')}</div></div>`).join('')}</details>`; }).join('')
+    : (() => { const pm = {}; rs.forEach(r => { const k = r.name + '|' + strip(r.area); (pm[k] = pm[k] || { name: r.name, area: r.area, ev: [] }).ev.push(r); }); return `<div class="list">${Object.values(pm).map(x => (x.ev.sort((a, b) => b.d.localeCompare(a.d)), x)).sort((a, b) => b.ev[0].d.localeCompare(a.ev[0].d) || b.ev.length - a.ev.length || a.name.localeCompare(b.name, 'zh-Hant')).map(x => `<div class="row" style="align-items:flex-start"><div class="main"><b>${esc(x.name)} <span class="tag b" style="font-size:11px">${x.ev.length} 場</span></b><small>${esc(aName(strip(x.area) || '幹部'))}</small><small style="color:var(--ink);margin-top:4px">${x.ev.map(r => esc(mdS(r.d) + ' ' + r.ev)).join('、')}</small></div></div>`).join('')}</div>`; })()}</section>
   <button class="btn ghost" id="csvDl" style="margin:16px 20px 0;width:calc(100% - 40px)">下載這個月的出席紀錄（Excel 可開）</button>
   <p class="note">「有出席」是這個月至少來過一場的人，「人次」是所有場次加起來。資料來自各幹部在活動點名打的勾。</p>`;
 };
@@ -1055,6 +1059,7 @@ app.addEventListener('click', e => {
   if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; pages.attend.st.q = ''; render(); return scrollTo(0, 0); }
   if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
   if (d.sm !== undefined) { pages.attsum.st.m = +d.sm; return rerender(); }
+  if (d.sv) { pages.attsum.st.v = d.sv; return rerender(); }
   if (t.id === 'csvDl') { const rows = pages.attsum.st.csv || []; const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = '出席紀錄.csv'; a.click(); return; }
 });
 app.addEventListener('change', e => {
