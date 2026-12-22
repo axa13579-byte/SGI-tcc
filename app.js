@@ -182,6 +182,16 @@ function pickFive(pool) {
 }
 const careTag = p => live() ? `<span class="tag r" style="display:inline-block;margin-top:4px">兩個月沒出席</span>` : `<span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span>`;
 const hasT = (p, t) => (p.talent || '').includes(t);
+/* 姓名搜尋：張* 找姓張的、張啓* 找張啓開頭、張*洋 找張開頭洋結尾；? 代表一個字；沒有 * 就找包含這幾個字的。常見異體字（啟啓、台臺…）互相找得到 */
+const VAR = '啟啓啔唘|台臺|峰峯|群羣|恆恒|為爲|衛衞|晉晋|沖冲|涼凉|況况|岳嶽|豐豊|吳呉吴|黃黄|溫温|戶户戸|錄録|鄉鄕|雙双|學斈|繡綉|珊姍|妍姸|錚鉦|裡裏|著着|峻埈|偉瑋|強强|眾衆|污汙|麵麪|館舘|筍笋|卻却|濬浚|煇輝|淨凈|嘆歎|勛勳|喆哲|堃坤|昇陞|詠咏|韻韵|曉暁|鐵鉄|龍竜|國国|劉刘|陳陈|張张|楊杨|許许|鄭郑|謝谢|賴赖|蔡蔡|葉叶|蕭萧|羅罗|顏顔|鍾鐘|邱丘|游遊|涂塗';
+const VMAP = {}; VAR.split('|').forEach(g => [...g].forEach(c => { VMAP[c] = g[0]; }));
+const vNorm = s => [...String(s || '').normalize('NFKC').toLowerCase()].map(c => VMAP[c] || c).join('');
+function nameMatch(q, name, extra) {
+  const terms = vNorm(q).replace(/[＊]/g, '*').replace(/[？]/g, '?').split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const n = vNorm(name).replace(/\s+/g, ''), all = n + ' ' + vNorm(extra || '');
+  return terms.every(t => /[*?]/.test(t) ? new RegExp('^' + t.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$').test(n) : all.includes(t));
+}
 const aName = n => /幹部$/.test(n) ? n : n + '地區';
 const roleSelect = () => LIVE ? (live() ? `<div class="role"><span style="flex:1;font-size:14px">已登入・${esc(auth.me.email)}</span><button class="chip" id="signOut" style="font-size:14px;padding:0 12px">登出</button></div>` : gate()) : `<label class="role"><span style="flex:none;font-weight:700">示範身分</span><select id="rolePick" aria-label="切換示範身分">${roles.map(r => `<option value="${esc(r.id)}"${r === role ? ' selected' : ''}>${esc(r.label)}・${esc(r.name)}</option>`).join('')}</select></label>`;
 
@@ -408,7 +418,7 @@ pages.encourage = () => {
   const hqOf = a => a.staff === 1 || !a.hq ? '區級' : strip(a.hq) + '本部';
   const pool = live() ? myPeople() : myPeople().filter(needCare);
   const isTarget = p => st.f === '全部' ? true : needCare(p);
-  const base = pool.filter(p => isTarget(p) && (!st.q || (p.name + (p.group || '') + (p.talent || '')).includes(st.q)));
+  const base = pool.filter(p => isTarget(p) && nameMatch(st.q, p.name, (p.group || '') + ' ' + (p.talent || '')));
   const list = base.filter(p => st.f === '全部' || (st.f === '已關心') === caredNow(p));
   const need = pool.filter(needCare), cnt = need.filter(caredNow).length;
   const keys = [...new Set(ar.filter(a => a.people.length).map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : x.localeCompare(y, 'zh-Hant')));
@@ -442,7 +452,7 @@ pages.encourage = () => {
   ${top5 && !st.all ? `<section class="sec"><div class="sechead"><h2>這次先關心這 ${top5.length || 5} 位</h2></div>
    ${top5.length ? `<div class="list">${top5.map(pRow).join('')}</div><p style="margin:8px 2px 0;font-size:13px;color:var(--mute)">寫好一位的紀錄，他就會換成下一位。這個月關心過的不會再出現，除非設的下次聯絡日到了。</p>` : '<p class="card" style="color:var(--mute)">這個月都關心過了，辛苦了！</p>'}
    <button class="btn ghost" data-eall="1" style="width:100%;margin-top:12px">看全部名單</button></section>` : `${top5 ? '<div style="padding:14px 20px 0"><button class="chip" data-eall="0">← 回到先關心的 5 位</button></div>' : ''}
-  <div style="padding:14px 20px 0"><input class="search" id="eq" value="${esc(st.q)}" placeholder="搜尋名字、組別" aria-label="搜尋" style="margin:0"></div>
+  <div style="padding:14px 20px 0"><input class="search" id="eq" value="${esc(st.q)}" placeholder="搜尋名字、組別（張* 找姓張的）" aria-label="搜尋" style="margin:0"></div>
   <div class="chips" style="padding:12px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
   <div style="margin:4px 20px 0">${brs.map(b => { const as = inK.filter(a => (a.staff ? '' : strip(a.br)) === b); const html = as.map(areaBlock).join(''); return html ? `<h3 class="grp" style="margin:18px 0 4px">${b ? esc(b) + '支部' : esc(k === '區級' ? '區幹部' : k + '幹部')}</h3>${html}` : ''; }).join('') || '<p class="card" style="margin-top:12px;color:var(--mute)">這裡沒有符合的人。</p>'}</div>`}
   <p class="note">${live() ? '「待關心」是這個月和上個月都沒有出席的部員；「全部」可以替任何人寫紀錄。紀錄存在試算表「關懷紀錄」分頁，只有範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）看得到；自己寫的可以刪除。這個月寫過紀錄就算已關心。' : '名字和電話是示範資料。登入後可以寫電訪、家訪紀錄。'}</p>`;
@@ -451,7 +461,7 @@ pages.encourage = () => {
 pages.roster = () => {
   const st = pages.roster.st || (pages.roster.st = { f: '全部', q: '' });
   const ar = myAreas(), ppl = myPeople();
-  const fil = (p, an) => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && hasT(p, '創價班')) || (st.f === '學生部' && /大學部|研究生部|高中部|國中部/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && !monthCnt(p, an))) && (!st.q || (p.name + p.talent + p.group).includes(st.q));
+  const fil = (p, an) => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && hasT(p, '創價班')) || (st.f === '學生部' && /大學部|研究生部|高中部|國中部/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && !monthCnt(p, an))) && nameMatch(st.q, p.name, (p.talent || '') + ' ' + (p.group || ''));
   const hqOf = a => a.staff === 1 || !a.hq ? '區級' : a.hq;
   const keys = [...new Set(ar.map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : 0));
   if (!keys.includes(st.hq)) st.hq = keys[0];
@@ -473,7 +483,7 @@ pages.roster = () => {
    <div class="stat3"><div><span class="num">${ar.filter(a => !a.staff).length}</span>地區</div><div><span class="num">${ar.reduce((s, a) => s + a.groups, 0)}</span>組</div><div><span class="num">${ppl.filter(p => p.leader).length}</span>幹部</div></div></div>
   ${roleSelect()}
   ${freshLine()}
-  <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別或人才單位" value="${esc(st.q)}" aria-label="搜尋名單"></div>
+  <div style="padding:14px 20px 0"><input class="search" id="rq" type="search" placeholder="搜尋姓名、組別（張* 找姓張的）" value="${esc(st.q)}" aria-label="搜尋名單"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
   <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>活動點名</span><span style="color:var(--y);font-size:13px">點進活動・勾自己的夥伴 →</span></a>${role.lvl === 0 ? `<a class="btn ghost" href="#attsum" style="margin:10px 20px 0;display:flex;justify-content:space-between"><span>出席統整表（區級）</span><span>→</span></a>` : ''}
   ${tabsHtml}
@@ -509,7 +519,7 @@ pages.attend = () => {
   <section class="sec"><div class="sechead"><h2>其他活動</h2></div><form class="card" id="addEv" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center"><input id="evT" class="search" placeholder="活動名稱，例如：家庭訪問、唱題會" aria-label="活動名稱" style="margin:0;grid-column:1/-1"><input id="evD" type="date" value="${ymd(today)}" aria-label="日期" style="min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;width:100%"><button class="btn" type="submit">建立並點名</button></form><p style="margin:8px 4px 0;font-size:13px;color:var(--mute)">日曆上沒有的活動，自己建一場來點名。</p></section>
   <p class="note">${fromServer() ? '打勾會直接寫進試算表「出席紀錄」分頁，名單和統整表一起更新。' : live() ? '名單伺服器還沒更新出席功能，打勾先記在這台手機。' : '示範版：打勾記在這台手機。正式版會寫進試算表「出席紀錄」，大家看到的統計一起更新。'}</p>`;
   }
-  const g = evPeople(ev);
+  const g = evPeople(ev), aq = (st.q || '').trim();
   const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t));
   const on = (p, a) => rs.some(r => sameP(r, p.name, a.name));
   const [n, all] = evCount(ev);
@@ -517,9 +527,11 @@ pages.attend = () => {
   return `${head('attend', '回活動列表').replace('href="#attend"', 'href="#attend" data-evback="1"')}
   <div class="ttl"><div class="eyebrow">${md(ev.d)}（${WK[ev.d.getDay()]}）・${esc(ev.k)}</div><h1 style="font-size:26px">${esc(ev.t)}</h1></div>${gate()}
   <button class="btn ghost" data-evdone="1" style="margin:12px 20px 0;width:calc(100% - 40px)">← 回活動列表（勾好的都已存好）</button>
-  ${g.map(({ a, ps }, gi) => { const k = ps.filter(p => on(p, a)).length; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
-    <div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>
-    ${ps.map((p, pi) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || (LIVE && !live() ? '<p class="note" style="color:var(--r);font-weight:700">還沒登入：請按上面的 Google 按鈕登入，就會出現你範圍內的夥伴可以勾選。</p>' : '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>')}
+  <div style="padding:12px 20px 0"><input class="search" id="aq" type="search" value="${esc(aq)}" placeholder="搜尋姓名：張* 找姓張的、張*洋" aria-label="搜尋姓名" style="margin:0"></div>
+  ${aq && !g.some(({ ps }) => ps.some(p => nameMatch(aq, p.name, (p.group || '') + ' ' + (p.talent || '')))) ? '<p class="card" style="margin:14px 20px 0;color:var(--mute)">找不到這個名字。試試只打姓加 *，例如「張*」。</p>' : ''}
+  ${g.map(({ a, ps }, gi) => { const k = ps.filter(p => on(p, a)).length, hit = ps.map((p, pi) => [p, pi]).filter(([p]) => !aq || nameMatch(aq, p.name, (p.group || '') + ' ' + (p.talent || ''))); if (aq && !hit.length) return ''; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${aq || g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
+    ${aq ? '' : `<div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>`}
+    ${hit.map(([p, pi]) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || (LIVE && !live() ? '<p class="note" style="color:var(--r);font-weight:700">還沒登入：請按上面的 Google 按鈕登入，就會出現你範圍內的夥伴可以勾選。</p>' : '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>')}
   <div class="sumbar"><div style="font-size:13px;min-width:0">${esc(ev.t)}</div><div style="flex:none;font-weight:700">參加 <span class="num">${n}</span> 人<span style="font-size:13px;color:#D0D5DD;font-weight:500"> / 應到 ${all}</span></div></div>
   <p class="note">打勾就存好了，不用按送出。勾錯了再點一次就取消。</p>`;
 };
@@ -1019,7 +1031,7 @@ app.addEventListener('click', e => {
   if (t.id === 'dutyCancel') { pages.sokaban.st.edit = null; return rerender(); }
   if (t.id === 'dutyDel') { if (confirm('確定刪除這一場？')) saveDuty(pages.sokaban.st.edit, null, true); return; }
   if (d.evdone) { pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
-  if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; render(); return scrollTo(0, 0); }
+  if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; pages.attend.st.q = ''; render(); return scrollTo(0, 0); }
   if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
   if (d.sm !== undefined) { pages.attsum.st.m = +d.sm; return rerender(); }
   if (t.id === 'csvDl') { const rows = pages.attsum.st.csv || []; const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = '出席紀錄.csv'; a.click(); return; }
@@ -1032,8 +1044,8 @@ app.addEventListener('change', e => {
 });
 app.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq' || t.id === 'lq') {
-    const st = t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : t.id === 'lq' ? pages.logins.st : pages.roster.st; st.q = t.value;
+  if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq' || t.id === 'lq' || t.id === 'aq') {
+    const st = t.id === 'aq' ? pages.attend.st : t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : t.id === 'lq' ? pages.logins.st : pages.roster.st; st.q = t.value;
     const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
   }
 });
