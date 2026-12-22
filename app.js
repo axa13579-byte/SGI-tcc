@@ -256,6 +256,7 @@ pages.home = () => {
      <span class="go">抽一張給自己 →</span></a>
   </div>`; })()}
   ${adminCard()}
+  ${dueCard()}
   ${a2hs()}
   ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
@@ -266,6 +267,9 @@ pages.home = () => {
   ${goalBlock(goals)}`;
 };
 
+// 一鍵傳到 LINE（手機會打開 LINE 選聊天室；電腦會開 LINE 分享頁）
+const siteUrl = h => location.origin + location.pathname + h;
+const lineBtn = (text, small) => `<a class="chip line" href="https://line.me/R/share?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="font-size:${small ? 13 : 14}px;padding:0 12px;display:inline-flex;align-items:center;gap:4px;background:#06C755;color:#fff;border-color:#06C755">傳到 LINE</a>`;
 const EV_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
 const evKey = s => String(s || '').replace(/[\s　]/g, '');
 const evRoleFor = (d, t) => auth.evroles && Array.isArray(auth.evroles.list) ? auth.evroles.list.find(x => x.d === d && evKey(x.ev) === evKey(t)) : null;
@@ -292,7 +296,8 @@ pages.calendar = () => {
       const inp = (k, l) => `<label style="display:block;font-size:12px;font-weight:700">${l}<input name="${k}" value="${esc(r[k] || '')}" style="display:block;width:100%;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;margin-top:2px;font:inherit"></label>`;
       return `<div style="display:block;margin-top:6px">${h}</div><form class="evRoleForm" data-key="${esc(key)}" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:8px">${EV_ROLES.map(([k, l]) => inp(k, l)).join('')}<div style="display:flex;gap:8px;align-items:end;grid-column:1/-1"><button class="btn red" type="submit" style="flex:1;min-height:40px">儲存擔當</button><button class="btn ghost" type="button" data-evclose="1" style="min-height:40px">取消</button></div></form>`;
     }
-    return `<div style="display:block;margin-top:6px">${h}</div>` + (canEdit ? `<div><button class="chip" data-evfill="${esc(key)}" style="font-size:13px;margin-top:6px;padding:0 12px">${roles.length ? '修改擔當' : '填寫擔當'}</button></div>` : '');
+    const shareTxt = `【${e.hq && e.hq !== '全區' ? e.hq : '中區男子部'}】${md(e.d)}（${WK[e.d.getDay()]}）${e.s ? ' ' + e.s : ''}\n${e.t}${e.p ? '\n地點：' + e.p : ''}${roles.length ? '\n' + roles.map(([l, v]) => l + '：' + v).join('　') : ''}\n${siteUrl('#calendar')}`;
+    return `<div style="display:block;margin-top:6px">${h}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">${canEdit ? `<button class="chip" data-evfill="${esc(key)}" style="font-size:13px;padding:0 12px">${roles.length ? '修改擔當' : '填寫擔當'}</button>` : ''}${lineBtn(shareTxt, true)}</div>`;
   };
   const cur = ranges[w];
   const calId = '34jkdej34f62eais296pgg2fuc@group.calendar.google.com';
@@ -306,6 +311,8 @@ pages.calendar = () => {
   <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '活動每 10 分鐘從日曆更新（' + esc(auth.cal.at) + '）。場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。' : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
 };
 
+// 分享座談會：不帶屋主姓名、地址、電話
+const meetShare = m => `【座談會${m.youth ? '・青年主打場' : ''}】${m.date ? md(m.date) + '（' + WK[m.date.getDay()] + '）' : (m.wdText || '')}${m.time ? ' ' + m.time : ''}\n${[m.br && strip(m.br) + '支部', m.area && strip(m.area) + '地區', m.grp && m.grp + '組'].filter(Boolean).join(' ')}${m.guide ? '\n指導幹部：' + m.guide : ''}${m.gosho ? '\n御書講師：' + m.gosho : ''}${m.mc ? '\n司儀：' + m.mc : ''}${m.relax ? '\n輕鬆時間：' + m.relax : ''}\n地點請問組長\n${siteUrl('#meetings')}`;
 pages.meetings = () => {
   const st = pages.meetings.st || (pages.meetings.st = { f: '全部', q: '', open: '' });
   const scoped = live() ? meetings : meetings.filter(m => role.lvl === 0 || myAreas().some(a => a.name === m.area));
@@ -326,6 +333,7 @@ pages.meetings = () => {
     ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
       ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}
       ${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
+      <div style="margin-top:10px">${lineBtn(meetShare(m))}</div>
       <p style="margin:10px 0 4px;font-size:14px">屋主 <b>${esc(m.host || '—')}</b></p>
       ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
       ${m.tel ? m.tel.split(/\s+/).filter(Boolean).map(t => `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(t.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(t)}</a></div>`).join('') : ''}</div>` : ''}</div>`;
@@ -368,6 +376,7 @@ pages.fire = () => {
    <p class="pc-q">${esc(q.text)}</p>
    <div class="pc-by"><b>池田大作</b><small>${esc(q.src)}</small></div></article>
   <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><button class="btn red" id="redeal">再選一次</button><button class="btn ghost" id="copyq">複製這張</button></div>
+  <div style="margin:10px 20px 0;display:flex;justify-content:center">${lineBtn(q.text + '\n—— 池田大作 ' + q.src + '\n\n今天的火種 🔥 ' + siteUrl('#fire'))}</div>
   ${chips}${foot}`;
 };
 
@@ -393,8 +402,9 @@ pages.encourage = () => {
       ${open ? `<div style="flex-basis:100%;margin-top:10px"><form class="careForm" data-name="${esc(p.name)}" data-area="${esc(p.area)}" style="display:grid;gap:8px;background:#F6F7FB;border-radius:14px;padding:12px">
         <div style="display:flex;gap:6px;flex-wrap:wrap">${KINDS.map((x, i) => `<label class="chip" style="font-size:14px;padding:0 12px;cursor:pointer"><input type="radio" name="kind" value="${x}" ${i === 0 ? 'checked' : ''} style="margin-right:4px">${x}</label>`).join('')}<input type="date" name="d" value="${ymd(today)}" style="margin-left:auto;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit"></div>
         <textarea name="text" rows="3" maxlength="1000" placeholder="聊了什麼？近況、心情、需要的協助、下次約定…" style="width:100%;border-radius:12px;border:1.5px solid #E4E7EC;padding:10px;font:inherit;resize:vertical"></textarea>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:14px"><b>下次聯絡</b><input type="date" name="next" aria-label="下次聯絡日" style="min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit">${[[3, '3天後'], [7, '1週後'], [14, '2週後'], [30, '1個月後']].map(([n, t]) => `<button type="button" class="chip" data-nx="${n}" style="font-size:13px;padding:0 10px;min-height:36px">${t}</button>`).join('')}<small style="color:var(--mute);flex-basis:100%">可不填。到期那天會出現在你的首頁。</small></div>
         <button class="btn red" type="submit">儲存紀錄</button></form>
-        ${cs.length ? `<div style="margin-top:10px;display:grid;gap:8px">${cs.slice(0, 20).map(c => `<div style="border-left:4px solid var(--b);padding:2px 0 2px 10px;font-size:14px"><div style="font-size:12px;color:var(--mute)"><span class="tag b" style="font-size:11px">${esc(c.kind)}</span> ${esc(c.d)}・${esc(c.by)}${(auth.me && (auth.me.scope === '全區' || c.by === auth.me.name)) ? ` <button class="chip" data-cdel="${c.row}|${esc(c.name)}|${esc(c.at)}" style="font-size:12px;min-height:28px;padding:0 8px;margin-left:6px">刪除</button>` : ''}</div><div style="white-space:pre-wrap">${esc(c.text) || '<span style="color:var(--soft)">（沒寫內容）</span>'}</div></div>`).join('')}</div>` : '<p class="note" style="margin:8px 0 0">還沒有紀錄。</p>'}</div>` : ''}</div>`;
+        ${cs.length ? `<div style="margin-top:10px;display:grid;gap:8px">${cs.slice(0, 20).map(c => `<div style="border-left:4px solid var(--b);padding:2px 0 2px 10px;font-size:14px"><div style="font-size:12px;color:var(--mute)"><span class="tag b" style="font-size:11px">${esc(c.kind)}</span> ${esc(c.d)}・${esc(c.by)}${c.next ? `・<b style="color:var(--r)">下次 ${esc(mdS(c.next))}</b>` : ''}${(auth.me && (auth.me.scope === '全區' || c.by === auth.me.name)) ? ` <button class="chip" data-cdel="${c.row}|${esc(c.name)}|${esc(c.at)}" style="font-size:12px;min-height:28px;padding:0 8px;margin-left:6px">刪除</button>` : ''}</div><div style="white-space:pre-wrap">${esc(c.text) || '<span style="color:var(--soft)">（沒寫內容）</span>'}</div></div>`).join('')}</div>` : '<p class="note" style="margin:8px 0 0">還沒有紀錄。</p>'}</div>` : ''}</div>`;
   };
   const areaBlock = a => { const ps = list.filter(p => p.area === a.name && (a.br ? strip(p.br) === strip(a.br) : true)); if (!ps.length) return ''; const n = ps.filter(p => needCare(p) && !caredNow(p)).length;
     return `<details class="ar card" data-earea="${esc(a.name)}" style="margin:10px 0 0;padding:0" ${(st.ao || {})[a.name] === 0 ? '' : st.q || list.length <= 30 || (st.ao || {})[a.name] || ps.some(p => st.open === p.name + '|' + p.area) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:16px">${esc(aName(a.name))}</b></span><span class="tag ${n ? 'r' : 'b'}">${n ? n + ' 位待關心' : ps.length + ' 人'}</span></summary><div class="list" style="box-shadow:none;border-radius:0">${ps.map(pRow).join('')}</div></details>`; };
@@ -676,6 +686,18 @@ const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const liveDocs = () => live() && Array.isArray(auth.docs);
+/* ---------- 下次聯絡：到期的出現在寫紀錄那位幹部的首頁 ---------- */
+function dueList() {
+  if (!live() || !Array.isArray(auth.cares) || !auth.me) return [];
+  const latest = {};
+  auth.cares.forEach(c => { const k = c.name + '|' + strip(c.area); if (!latest[k] || (c.d + c.at) > (latest[k].d + latest[k].at)) latest[k] = c; });
+  const t = ymd(today), me = auth.me.name;
+  return Object.values(latest).filter(c => c.next && c.next <= t && c.by === me).sort((a, b) => a.next.localeCompare(b.next));
+}
+function dueCard() {
+  const l = dueList(); if (!l.length) return '';
+  return `<section class="sec"><div class="sechead"><h2>今天要聯絡</h2><a href="#encourage" style="font-size:14px;font-weight:700">去鼓勵 →</a></div><div class="list">${l.slice(0, 6).map(c => `<a class="row" href="#encourage" style="color:var(--ink)"><div class="main"><b>${esc(c.name)}</b><small>${esc(aName(strip(c.area)))}・上次${esc(c.kind)} ${esc(mdS(c.d))}${c.text ? '：' + esc(c.text.slice(0, 24)) + (c.text.length > 24 ? '…' : '') : ''}</small></div><span class="tag ${c.next < ymd(today) ? 'r' : 'y'}">${c.next < ymd(today) ? '過了 ' + Math.round((today - parseD(c.next)) / 864e5) + ' 天' : '今天'}</span></a>`).join('')}${l.length > 6 ? `<p style="padding:10px 14px;margin:0;font-size:13px;color:var(--mute)">還有 ${l.length - 6} 位</p>` : ''}</div></section>`;
+}
 /* ---------- 資料日期、該匯入的提醒 ---------- */
 const ymNum = m => { const [y, mo] = String(m).split('-').map(Number); return y * 12 + mo; };
 const daysAgo = d => d ? Math.floor((today - parseD(d)) / 864e5) : 999;
@@ -851,6 +873,7 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
+  if (d.nx) { const f = t.closest('form'), inp = f && f.querySelector('input[name=next]'); if (inp) inp.value = ymd(addD(today, +d.nx)); return; }
   if (d.lt !== undefined) { pages.logins.st.t = +d.lt; return rerender(); }
   if (t.id === 'a2hsOff') { store.set('a2hsOff', 1); return rerender(); }
   if (t.id === 'a2hsGo' && a2hsEv) { a2hsEv.prompt(); a2hsEv.userChoice.finally(() => { a2hsEv = null; rerender(); }); return; }
@@ -1258,7 +1281,7 @@ app.addEventListener('submit', e => {
     const f = e.target, fd = Object.fromEntries(new FormData(f));
     if (!fd.text.trim() && !confirm('沒寫內容，只記下有' + fd.kind + '？')) return;
     pages.encourage.st.open = '';
-    return careApi({ action: 'care_add', name: f.dataset.name, area: f.dataset.area, kind: fd.kind, d: fd.d, text: fd.text }, '紀錄已存好');
+    return careApi({ action: 'care_add', name: f.dataset.name, area: f.dataset.area, kind: fd.kind, d: fd.d, text: fd.text, next: fd.next || '' }, fd.next ? '紀錄已存好，' + mdS(fd.next) + ' 會提醒你' : '紀錄已存好');
   }
   if (e.target.id === 'dutyForm') {
     e.preventDefault();
