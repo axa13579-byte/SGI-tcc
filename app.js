@@ -94,12 +94,15 @@ function applyLive(j) {
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
   auth.goals = j.goals || null;
+  auth.apps = Array.isArray(j.apps) ? j.apps : null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
 if (LIVE) {
   areas.forEach(a => { a.people = []; a.groups = 0; });
   role = { id: 'guest', lvl: 0, label: '請先登入', name: '夥伴', title: '台中中區', scope: () => true };
   try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c && Date.now() - c.at < 50 * 60e3) { applyLive(c.data); auth.tok = c.tok; } } catch (e) {}
+  // 這支手機之前登入過：用記住的登入證直接進來（後台每次都會重查登入名單）
+  if (auth.state !== 'in') { let s0 = ''; try { s0 = localStorage.getItem('zq_sess') || ''; } catch (e) {} if (s0) setTimeout(() => signIn(s0, true), 0); }
 }
 function loadGis() {
   if (window.google?.accounts?.id) return Promise.resolve();
@@ -112,27 +115,36 @@ function mountBtn() {
   if (!el || !LIVE) return;
   loadGis().then(() => { if (!el.isConnected) return; el.innerHTML = ''; google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', locale: 'zh-TW', width: 260 }); }, () => { el.textContent = '載入 Google 登入失敗，請重新整理'; });
 }
-async function signIn(token) {
-  auth.state = 'loading'; auth.err = ''; rerender();
+async function signIn(token, remembered) {
+  auth.state = 'loading'; auth.err = ''; auth.applyFor = null; rerender();
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token }) });
     const j = await r.json();
+    if (!j.ok && remembered) { try { localStorage.removeItem('zq_sess'); } catch (e) {} auth.state = 'out'; return rerender(); }
     if (!j.ok) {
       auth.state = 'out';
+      if (j.error === 'not_allowed') auth.applyFor = { tok: token, email: j.email, st: j.applied || '' };
       auth.err = j.error === 'not_allowed' ? `${j.email} 還沒加進登入名單，請找區幹部幫你加。` : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : j.error === 'same_name' ? '名單裡有跟你同名的人，系統分不出是哪一位，請找區幹部在登入名單幫你填上本部、支部、地區。' : '登入失敗（' + j.error + '），請再試一次。';
     } else {
+      if (j.sess) { token = j.sess; try { localStorage.setItem('zq_sess', j.sess); } catch (e) {} }
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
-      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); toast('歡迎，' + (j.me.name || j.me.email));
+      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email));
     }
   } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請稍後再試。'; }
   rerender();
 }
 function signOut() {
-  try { sessionStorage.removeItem('zq_live'); } catch (e) {}
+  try { sessionStorage.removeItem('zq_live'); localStorage.removeItem('zq_sess'); } catch (e) {}
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   location.reload();
 }
-const gate = () => !LIVE || live() ? '' : `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">登入看你的名單</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${auth.state === 'loading' ? '<p style="margin:0;font-weight:700">登入中…</p>' : '<div id="gbtn" style="min-height:44px"></div>'}${auth.err ? `<p style="margin:10px 0 0;color:var(--r);font-size:14px">${esc(auth.err)}</p>` : ''}</div>`;
+const gate = () => !LIVE || live() ? '' : `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">登入看你的名單</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${auth.state === 'loading' ? '<p style="margin:0;font-weight:700">登入中…</p>' : '<div id="gbtn" style="min-height:44px"></div>'}${auth.err ? `<p style="margin:10px 0 0;color:var(--r);font-size:14px">${esc(auth.err)}</p>` : ''}${applyBox()}</div>`;
+// 不在登入名單：可以直接送出申請，區級在網站上核准
+const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st === '待審') return '<p style="margin:10px 0 0;font-size:14px;font-weight:700;color:var(--b)">你的申請已經送出，區幹部核准後，再按一次登入就能進來。</p>'; if (a.st === '拒絕') return ''; return `<form id="applyForm" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">申請開通</b>
+  <input name="name" required maxlength="20" placeholder="你的姓名（跟學會名單一樣）" aria-label="姓名" class="search" style="margin:0">
+  <input name="unit" maxlength="40" placeholder="本部／支部／地區，例如 中清本部 同榮支部 洲際地區" aria-label="單位" class="search" style="margin:0">
+  <input name="note" maxlength="100" placeholder="職務或想說的話（可不填）" aria-label="說明" class="search" style="margin:0">
+  <button class="btn" type="submit">送出申請</button></form>`; };
 /* ---------- 出席紀錄（每場活動打勾） ---------- */
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const fromServer = () => live() && Array.isArray(auth.recs);
@@ -243,6 +255,8 @@ pages.home = () => {
      <span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span>
      <span class="go">抽一張給自己 →</span></a>
   </div>`; })()}
+  ${live() && auth.apps && auth.apps.length ? `<a class="banner" href="#approve" style="margin:16px 20px 0;width:auto"><span class="tag r">待核准</span>${auth.apps.length} 位申請登入，去看看 →</a>` : ''}
+  ${a2hs()}
   ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
     ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
@@ -661,6 +675,55 @@ const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const liveDocs = () => live() && Array.isArray(auth.docs);
+/* ---------- 加到手機桌面 ---------- */
+let a2hsEv = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); a2hsEv = e; if ((location.hash || '#home') === '#home') rerender(); });
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function a2hs() {
+  if (standalone() || store.get('a2hsOff', 0) || !matchMedia('(max-width: 999px)').matches) return '';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  return `<div class="card" style="margin:16px 20px 0;display:flex;gap:12px;align-items:center"><img src="icons/icon-192.png" alt="" width="44" height="44" style="border-radius:12px;flex:none"><div style="flex:1;font-size:14px"><b style="font-size:15px">放到手機桌面</b><br>${a2hsEv ? '點一下就能像 App 一樣打開。' : ios ? '用 Safari 按下方「分享」<b>⎙</b>，再選「加入主畫面」。' : '按瀏覽器右上角「⋮」，選「加到主畫面」或「安裝應用程式」。'}</div>${a2hsEv ? '<button class="btn" id="a2hsGo" style="flex:none;padding:0 14px">加入</button>' : ''}<button class="chip" id="a2hsOff" aria-label="不再顯示" style="flex:none;padding:0 10px">✕</button></div>`;
+}
+/* ---------- 登入申請（區級核准） ---------- */
+pages.approve = () => {
+  const list = live() && auth.apps || [];
+  const sc = c => ({ 全區: '全區所有人', 本部: c.hq, 支部: strip(c.br) + '支部', 地區: strip(c.area) + '地區' }[c.scope] || c.scope);
+  return `${head('home', '登入申請')}
+  ${title('APPROVE', '', '登入', '申請', '新的人登入後送出申請，你核准了他就能進來。')}${gate()}
+  ${live() && auth.me.scope !== '全區' ? '<p class="card" style="margin:16px 20px 0">只有區級可以核准。</p>' : list.length ? `<section class="sec"><div class="list" style="gap:12px">${list.map((a, i) => `<form class="card apForm" data-email="${esc(a.email)}" style="display:flex;flex-direction:column;gap:8px">
+     <div><b style="font-size:17px">${esc(a.name)}</b> <small style="color:var(--mute)">${esc(a.at)} 申請</small><div style="font-size:14px;color:var(--mute);word-break:break-all">${esc(a.email)}${a.unit ? '・自己填：' + esc(a.unit) : ''}${a.note ? '・' + esc(a.note) : ''}</div></div>
+     <b style="font-size:14px">${a.cands.length ? (a.cands.length > 1 ? '名單上有 ' + a.cands.length + ' 位可能是他，請選一位：' : '名單上對到：') : '名單上找不到這個姓名'}</b>
+     ${a.cands.map((c, j) => `<label style="display:flex;gap:10px;align-items:flex-start;border:1.5px solid #E4E7EC;border-radius:12px;padding:10px;cursor:pointer"><input type="radio" name="pick" value="${j}" ${a.cands.length === 1 ? 'checked' : ''} required style="width:20px;height:20px;margin-top:2px;accent-color:var(--b)"><span><b>${esc(c.name)}</b>・${esc(c.role)}<br><small style="color:var(--mute)">${esc([c.hq, c.br && strip(c.br) + '支部', c.area && strip(c.area) + '地區'].filter(Boolean).join(' '))}</small><br><small>登入後看得到：<b style="color:var(--r)">${esc(sc(c))}</b></small></span></label>`).join('')}
+     <label style="display:flex;gap:10px;align-items:flex-start;border:1.5px dashed #D0D5DD;border-radius:12px;padding:10px;cursor:pointer"><input type="radio" name="pick" value="all" ${a.cands.length ? '' : ''} required style="width:20px;height:20px;margin-top:2px;accent-color:var(--r)"><span><b>不在名單上，讓他看全區</b><br><small style="color:var(--mute)">例如圈、區級幹部。會看到全部人的名單和電話。</small></span></label>
+     <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px"><button class="btn" type="submit">核准</button><button class="chip" type="button" data-apno="${esc(a.email)}" style="justify-content:center">拒絕</button></div></form>`).join('')}</div></section>`
+    : '<p class="card" style="margin:16px 20px 0;color:var(--mute)">目前沒有人申請。</p>'}`;
+};
+async function appApi(body, okMsg) {
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
+    const j = await r.json();
+    if (Array.isArray(j.apps)) { auth.apps = j.apps; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.apps = j.apps; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
+    toast(j.ok ? okMsg : j.error === 'changed' ? '這筆申請已經有人處理了' : j.error === 'no_permission' ? '只有區級可以核准' : '沒成功（' + j.error + '）');
+  } catch (e) { toast('網路有問題，請再試一次'); }
+  rerender();
+}
+function decideApp(f, ok) {
+  const v = (f.querySelector('input[name=pick]:checked') || {}).value;
+  if (v === undefined) return toast('請先選是哪一位');
+  if (v === 'all' && !confirm('確定讓他看全區所有人的名單和電話？')) return;
+  f.querySelector('button[type=submit]').disabled = true;
+  appApi(Object.assign({ action: 'app_ok', email: f.dataset.email }, v === 'all' ? { all: true } : { pick: +v }), '已核准，他再按一次登入就能進來');
+}
+async function sendApply(fd) {
+  const a = auth.applyFor; if (!a) return;
+  try {
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: a.tok, action: 'apply', name: fd.name, unit: fd.unit, note: fd.note }) });
+    const j = await r.json();
+    if (j.ok) { a.st = '待審'; auth.err = ''; toast('已送出申請'); }
+    else toast(/token|expired/.test(j.error) ? '登入過期了，請再按一次登入後再送出' : j.error === 'rejected' ? '你的申請沒有通過，請直接找區幹部' : j.error === 'not_allowed' ? '申請功能還沒開通，請直接找區幹部幫你加' : '沒送出（' + j.error + '）');
+  } catch (e) { toast('網路有問題，請再試一次'); }
+  rerender();
+}
 pages.files = () => {
   const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
   const st = pages.files.st || (pages.files.st = { lv: '全部' });
@@ -738,6 +801,9 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
+  if (t.id === 'a2hsOff') { store.set('a2hsOff', 1); return rerender(); }
+  if (t.id === 'a2hsGo' && a2hsEv) { a2hsEv.prompt(); a2hsEv.userChoice.finally(() => { a2hsEv = null; rerender(); }); return; }
+  if (d.apno) { if (confirm('確定拒絕這位的申請？')) appApi({ action: 'app_no', email: d.apno }, '已拒絕'); return; }
   if (d.ddel) { const x = (auth.docs || []).find(y => y.id === d.ddel); if (x && confirm('確定刪除「' + x.name + '」？大家都會看不到。')) docApi({ action: 'doc_del', id: d.ddel }).then(j => { if (j && j.ok) { toast('已刪除'); rerender(); } }); return; }
   if (d.del) { store.set('docs', store.get('docs', []).filter(x => x.id !== d.del)); toast('已刪除'); return rerender(); }
   if (d.rf) { pages.roster.st.f = d.rf; return rerender(); }
@@ -1124,6 +1190,8 @@ async function saveDuty(was, fields, del) {
   } catch (e) { toast('網路不穩，沒存到，請再試一次'); }
 }
 app.addEventListener('submit', e => {
+  if (e.target.id === 'applyForm') { e.preventDefault(); return sendApply(Object.fromEntries(new FormData(e.target))); }
+  if (e.target.classList && e.target.classList.contains('apForm')) { e.preventDefault(); return decideApp(e.target, true); }
   if (e.target.classList && e.target.classList.contains('roleForm')) {
     e.preventDefault();
     const f = e.target, fd = Object.fromEntries(new FormData(f));

@@ -38,7 +38,11 @@ function handle_(req) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const users = readTab_(ss, '登入名單');
   const idx = users.findIndex(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
-  if (idx < 0) { logDenied_(ss, email); return { ok: false, error: 'not_allowed', email: email }; }
+  if (idx < 0) {
+    if (req.action === 'apply' && !/^s1\./.test(req.idToken)) return applySave_(ss, email, req);
+    logDenied_(ss, email);
+    return { ok: false, error: 'not_allowed', email: email, applied: appStatus_(ss, email) };
+  }
   const u = users[idx];
   const rows = readTab_(ss, '名單');
 
@@ -100,6 +104,7 @@ function handle_(req) {
   if (req.action === 'doc_del') return docDel_(ss, req, me);
   if (req.action === 'hl_save') return hlSave_(ss, req, me);
   if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'app_ok' || req.action === 'app_no') return appDecide_(ss, req, me, rows, req.action === 'app_ok');
   if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
@@ -113,7 +118,8 @@ function handle_(req) {
       area: pick_(r, ['地區']),
       group: pick_(r, ['組', '組別']),
       talent: [pick_(r, ['人才單位']), pick_(r, ['學生部別'])].filter(Boolean).join('、'),
-      tel: phone_(pick_(r, ['電話', '手機'])),
+      // 電話只給幹部（職務不是部員／會員，或區級）；部員看得到名單，但看不到別人的電話
+      tel: careLead ? phone_(pick_(r, ['電話', '手機'])) : '',
       age: pick_(r, ['年齡'])
     };
     const a = att[p.name + '|' + norm_(p.area)] || {};
@@ -122,7 +128,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: me.scope === '全區' ? readApps_(ss, rows) : null, sess: sessMake_(email) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -391,6 +397,7 @@ function checkin_(ss, req, me, rows, inScope) {
 /** 確認 Google 登入的身分證明是真的、是給這個網站的 */
 function verifyToken_(tok) {
   if (!tok) throw new Error('no_token');
+  if (/^s1\./.test(tok)) return sessCheck_(tok);
   const cache = CacheService.getScriptCache();
   const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tok));
   const hit = cache.get(key);
@@ -405,6 +412,108 @@ function verifyToken_(tok) {
   const who = { email: String(t.email).toLowerCase(), name: String(t.name || '') };
   cache.put(key, JSON.stringify(who), Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000))));
   return who;
+}
+
+/* ---------- 記住登入（同一支手機 30 天） ----------
+ * 第一次用 Google 登入後，發一張自己簽名的「登入證」存在手機。之後打開網站用它就能進來，
+ * 每次還是會重新查「登入名單」：把人從登入名單刪掉，他下一次打開就進不來。
+ * 手機遺失：把那個人從登入名單刪掉；或在編輯器執行 resetSessions()，所有人都要重新用 Google 登入。
+ */
+const SESS_DAYS = 30;
+function sessSecret_(reset) {
+  const props = PropertiesService.getScriptProperties();
+  let s = props.getProperty('sess_secret');
+  if (!s || reset) { s = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('sess_secret', s); }
+  return s;
+}
+const b64u_ = v => Utilities.base64EncodeWebSafe(v).replace(/=+$/, '');
+const sig_ = p => b64u_(Utilities.computeHmacSha256Signature(p, sessSecret_()));
+function sessMake_(email) {
+  const p = b64u_(Utilities.newBlob(JSON.stringify({ e: email, x: Date.now() + SESS_DAYS * 864e5 })).getBytes());
+  return 's1.' + p + '.' + sig_(p);
+}
+function sessCheck_(tok) {
+  const parts = String(tok).split('.');
+  if (parts.length !== 3 || parts[0] !== 's1') throw new Error('bad_token');
+  const want = sig_(parts[1]);
+  let diff = want.length ^ parts[2].length;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (parts[2].charCodeAt(i) || 0);
+  if (diff) throw new Error('bad_token');
+  const p = parts[1] + '==='.slice((parts[1].length + 3) % 4);
+  const o = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(p)).getDataAsString());
+  if (!o.e || !(o.x > Date.now())) throw new Error('expired');
+  return { email: String(o.e).toLowerCase(), name: '' };
+}
+/** 手機遺失或要大家重新登入時，在編輯器選 resetSessions 按「執行」 */
+function resetSessions() { sessSecret_(true); Logger.log('已讓所有手機的「記住登入」失效，大家下次要重新用 Google 登入'); }
+
+/* ---------- 登入申請 ----------
+ * 不在登入名單的人登入後，可以在網站填姓名送出申請，寫在「登入申請」分頁。
+ * 範圍是全區的人在網站上看到申請，對照名單選是哪一位，按核准就加進登入名單（職務、範圍、本部、支部、地區都直接填好）。
+ */
+const APP_HEAD = ['申請時間', 'Gmail', '姓名', '單位', '說明', '狀態', '處理人', '處理時間'];
+function appSheet_(ss) {
+  let sh = ss.getSheetByName('登入申請');
+  if (!sh) { sh = ss.insertSheet('登入申請'); sh.getRange(1, 1, 1, APP_HEAD.length).setValues([APP_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+function appRows_(ss) {
+  const sh = ss.getSheetByName('登入申請');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, APP_HEAD.length).getDisplayValues().map((r, i) => ({ row: i + 2, at: r[0], email: String(r[1]).trim().toLowerCase(), name: String(r[2]).trim(), unit: String(r[3]).trim(), note: String(r[4]).trim(), st: String(r[5]).trim() || '待審' }));
+}
+function appStatus_(ss, email) { try { const a = appRows_(ss).filter(x => x.email === email).pop(); return a ? a.st : ''; } catch (e) { return ''; } }
+function applySave_(ss, email, req) {
+  const name = safe_(req.name, 20).replace(/\s/g, ''), unit = safe_(req.unit, 40), note = safe_(req.note, 100);
+  if (!name) return { ok: false, error: 'bad_request' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
+  try {
+    const sh = appSheet_(ss), all = appRows_(ss);
+    const mine = all.filter(x => x.email === email).pop();
+    if (mine && mine.st === '拒絕') return { ok: false, error: 'rejected' };
+    if (!mine && all.filter(x => x.st === '待審').length >= 200) return { ok: false, error: 'busy' };
+    const v = [Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), email, name, unit, note, '待審', '', ''];
+    if (mine) sh.getRange(mine.row, 1, 1, v.length).setValues([v]); else sh.appendRow(v);
+  } finally { lock.releaseLock(); }
+  return { ok: true, applied: '待審' };
+}
+const scopeOf_ = r => r.area ? '地區' : r.br ? '支部' : r.hq ? '本部' : '全區';
+function nameCands_(rows, name) {
+  const all = rows.map(r => ({ name: pick_(r, ['姓名']), role: pick_(r, ['職務']) || '部員', hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) })).filter(r => r.name);
+  let c = all.filter(r => r.name === name);
+  if (!c.length) c = all.filter(r => r.name.length === name.length && [...r.name].filter((ch, i) => ch !== name[i]).length === 1);
+  return c.slice(0, 6).map(r => Object.assign(r, { scope: scopeOf_(r) }));
+}
+function readApps_(ss, rows) {
+  try { return appRows_(ss).filter(a => a.st === '待審').map(a => ({ email: a.email, name: a.name, unit: a.unit, note: a.note, at: a.at, cands: nameCands_(rows, a.name) })); } catch (e) { return []; }
+}
+function appDecide_(ss, req, me, rows, ok) {
+  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  const email = String(req.email || '').trim().toLowerCase();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
+  try {
+    const a = appRows_(ss).filter(x => x.email === email && x.st === '待審').pop();
+    if (!a) return { ok: false, error: 'changed', apps: readApps_(ss, rows) };
+    if (ok) {
+      let pick;
+      if (req.all) pick = { name: a.name, role: safe_(req.role, 20) || '區級幹部', hq: '', br: '', area: '', scope: '全區' };
+      else { pick = nameCands_(rows, a.name)[Number(req.pick)]; if (!pick) return { ok: false, error: 'bad_request' }; }
+      const sh = ss.getSheetByName('登入名單');
+      const users = readTab_(ss, '登入名單');
+      if (!users.some(u => pick_(u, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email)) {
+        const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+        const val = { 'Gmail': email, '姓名': pick.name, '職務': pick.role, '範圍': pick.scope, '本部': pick.hq, '支部': pick.br, '地區': pick.area };
+        const gi = h.findIndex(x => /^(gmail|email|信箱)$/i.test(x));
+        const out = h.map((k, i) => i === gi ? email : (k in val && k !== 'Gmail' ? val[k] : ''));
+        if (gi < 0) return { ok: false, error: 'bad_sheet' };
+        sh.appendRow(out);
+      }
+    }
+    appSheet_(ss).getRange(a.row, 6, 1, 3).setValues([[ok ? '核准' : '拒絕', safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]]);
+  } finally { lock.releaseLock(); }
+  return { ok: true, apps: readApps_(ss, rows) };
 }
 
 /* ---------- 座談會表 ----------
