@@ -82,13 +82,20 @@ function handle_(req) {
   const now = new Date();
   const thisM = Utilities.formatDate(now, TZ, 'yyyy-MM');
   const prevM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 15), TZ, 'yyyy-MM');
-  const att = {};
+  // 出席趨勢：最近 6 個月（含這個月）每人每月出席次數
+  const trendMonths = [];
+  for (let i = 5; i >= 0; i--) trendMonths.push(Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - i, 15), TZ, 'yyyy-MM'));
+  const att = {}, attMonths = {};
   readTab_(ss, '出席').forEach(r => {
     const m = monthOf_(r['月份']);
-    if (m !== thisM && m !== prevM) return;
+    if (m) attMonths[m] = 1;
+    const mi = trendMonths.indexOf(m);
+    if (mi < 0) return;
     const k = pick_(r, ['姓名']) + '|' + norm_(pick_(r, ['地區']));
-    att[k] = att[k] || { month: 0, prev: 0 };
-    att[k][m === thisM ? 'month' : 'prev'] += Number(pick_(r, ['出席次數', '次數'])) || 0;
+    att[k] = att[k] || { month: 0, prev: 0, h: [0, 0, 0, 0, 0, 0] };
+    const n = Number(pick_(r, ['出席次數', '次數'])) || 0;
+    att[k].h[mi] += n;
+    if (m === thisM) att[k].month += n; else if (m === prevM) att[k].prev += n;
   });
 
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
@@ -127,10 +134,11 @@ function handle_(req) {
     const a = att[p.name + '|' + norm_(p.area)] || {};
     p.month = a.month || 0;
     p.prev = a.prev || 0;
+    if (a.h && a.h.some(Boolean)) p.h = a.h;
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() } };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -183,7 +191,7 @@ function readDocs_(ss, me, lead) {
   } catch (e) { return []; }
 }
 function docUp_(ss, req, me) {
-  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const name = safe_(String(req.name || '').replace(/[\\/:*?"<>|]/g, '_'), 120) || '檔案';
   const month = /^\d{4}-\d{2}$/.test(req.month) ? req.month : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
   const kind = safe_(req.kind, 30) || '其他', lv = docLv_(req.lv);
@@ -209,7 +217,7 @@ function docGet_(ss, req, me, lead) {
   return { ok: true, name: d.name, mime: blob.getContentType(), b64: Utilities.base64Encode(bytes) };
 }
 function docDel_(ss, req, me) {
-  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try {
@@ -258,11 +266,16 @@ function goalsFor_(ss, me, inScope) {
  * 給誰看：全體（所有登入的人）、幹部（地區級以上幹部）、區級。
  * 同一份來源檔重新整理時，舊的那幾列會整批換掉。
  */
-const HL_HEAD = ['月份', '來源檔ID', '來源檔名', '標題', '內容', '給誰看', '排序', '發布人', '時間'];
+// 「這個月要做的事」也存在這裡：來源檔ID = todo:yyyy-MM，標題 = 那一條
+const HL_HEAD = ['月份', '來源檔ID', '來源檔名', '標題', '內容', '給誰看', '排序', '發布人', '時間', '一句重點', '主題'];
+const HL_TOPIC = ['座談會', '廣布目標', '活動日程', '其他'];
 const HL_AUD = ['全體', '幹部', '區級'];
 function hlSheet_(ss) {
   let sh = ss.getSheetByName('傳達重點');
   if (!sh) { sh = ss.insertSheet('傳達重點'); sh.getRange(1, 1, 1, HL_HEAD.length).setValues([HL_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(5, 480); }
+  if (sh.getMaxColumns() < HL_HEAD.length) sh.insertColumnsAfter(sh.getMaxColumns(), HL_HEAD.length - sh.getMaxColumns());
+  const h = sh.getRange(1, 1, 1, HL_HEAD.length).getDisplayValues()[0];
+  HL_HEAD.forEach((k, i) => { if (!String(h[i]).trim()) sh.getRange(1, i + 1).setValue(k).setFontWeight('bold'); });
   return sh;
 }
 const hlAud_ = a => HL_AUD.indexOf(String(a || '').trim()) >= 0 ? String(a).trim() : '幹部';
@@ -271,18 +284,19 @@ function readHls_(ss, me, lead) {
   try {
     const sh = ss.getSheetByName('傳達重點');
     if (!sh || sh.getLastRow() < 2) return [];
-    return sh.getRange(2, 1, sh.getLastRow() - 1, HL_HEAD.length).getDisplayValues().map(r => ({
-      month: String(r[0]).trim(), doc: String(r[1]).trim(), src: String(r[2]).trim(), t: String(r[3]).trim(), c: String(r[4]), aud: hlAud_(r[5]), n: Number(r[6]) || 0, by: String(r[7]).trim(), at: String(r[8]).trim()
+    return sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(HL_HEAD.length, sh.getMaxColumns())).getDisplayValues().map(r => ({
+      month: String(r[0]).trim(), doc: String(r[1]).trim(), src: String(r[2]).trim(), t: String(r[3]).trim(), c: String(r[4]), aud: hlAud_(r[5]), n: Number(r[6]) || 0, by: String(r[7]).trim(), at: String(r[8]).trim(), s: String(r[9] || '').trim(), k: HL_TOPIC.indexOf(String(r[10] || '').trim()) >= 0 ? String(r[10]).trim() : ''
     })).filter(h => h.t && hlCanSee_(h.aud, me, lead)).sort((a, b) => b.month.localeCompare(a.month) || a.doc.localeCompare(b.doc) || a.n - b.n);
   } catch (e) { return []; }
 }
 function hlSave_(ss, req, me) {
-  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const doc = String(req.doc || '').slice(0, 100);
   if (!doc) return { ok: false, error: 'bad_request' };
+  if (/^todo:/.test(doc) && doc !== 'todo:' + req.month) return { ok: false, error: 'bad_request' };
   const month = /^\d{4}-\d{2}$/.test(req.month) ? req.month : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
   const src = safe_(req.src, 120), by = safe_(me.listedName) || me.email, at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
-  const items = (Array.isArray(req.items) ? req.items : []).slice(0, 80).map((x, i) => [month, doc, src, safe_(x.t, 100), String(x.c || '').replace(/^[=+\-@]+/, '').slice(0, 20000), hlAud_(x.aud), i + 1, by, at]).filter(r => r[3]);
+  const items = (Array.isArray(req.items) ? req.items : []).slice(0, 80).map((x, i) => [month, doc, src, safe_(x.t, 100), String(x.c || '').replace(/^[=+\-@]+/, '').slice(0, 20000), hlAud_(x.aud), i + 1, by, at, safe_(x.s, 120), HL_TOPIC.indexOf(x.k) >= 0 ? x.k : '']).filter(r => r[3]);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try {
@@ -293,7 +307,7 @@ function hlSave_(ss, req, me) {
     }
     if (items.length) {
       const r0 = sh.getLastRow() + 1;
-      sh.getRange(r0, 5, items.length, 1).setNumberFormat('@');
+      sh.getRange(r0, 5, items.length, 1).setNumberFormat('@'); sh.getRange(r0, 10, items.length, 1).setNumberFormat('@');
       sh.getRange(r0, 1, items.length, HL_HEAD.length).setValues(items);
     }
   } finally { lock.releaseLock(); }
