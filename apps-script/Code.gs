@@ -425,8 +425,33 @@ function checkin_(ss, req, me, rows, inScope) {
     });
     del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add);
+    if (add.length || del.length) { try { attSummary_(ss); } catch (e) {} }
     return { ok: true, added: add.length, removed: del.length, skipped: skipped, skippedNames: skippedNames, recs: readRecs_(ss, inScope) };
   } finally { lock.releaseLock(); }
+}
+
+/**
+ * 「出席總表」分頁：每場活動一列，最新的在最上面。每次點名後自動重排，不要手動改這個分頁（改了下次會被蓋掉）。
+ * 想重排也可以在編輯器選 rebuildAttSummary 按執行。
+ */
+function rebuildAttSummary() { attSummary_(SpreadsheetApp.getActiveSpreadsheet()); }
+function attSummary_(ss) {
+  const recs = readTab_(ss, '出席紀錄').map(r => ({ d: dateOf_(r['日期']), ev: String(pick_(r, ['活動'])).replace(/\s+/g, ' ').trim(), name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) })).filter(r => r.d && r.ev && r.name);
+  const g = {};
+  recs.forEach(r => { const k = r.d + '|' + r.ev; (g[k] = g[k] || []).push(r); });
+  const keys = Object.keys(g).sort().reverse();
+  const head = ['日期', '活動', '人數', '中清本部', '中興本部', '區級／其他', '出席名單（依地區）'];
+  const rows = keys.map(k => {
+    const rs = g[k], by = {};
+    rs.forEach(r => { const u = r.area ? norm_(r.area) : r.br ? norm_(r.br) + '支部幹部' : r.hq ? norm_(r.hq) + '本部幹部' : '區幹部'; (by[u] = by[u] || []).push(r.name); });
+    const n = h => rs.filter(r => norm_(r.hq) === h).length;
+    return [rs[0].d, rs[0].ev, rs.length, n('中清'), n('中興'), rs.length - n('中清') - n('中興'), Object.keys(by).map(u => u + '：' + by[u].join('、')).join('\n')];
+  });
+  let sh = ss.getSheetByName('出席總表');
+  if (!sh) { sh = ss.insertSheet('出席總表'); sh.setFrozenRows(1); sh.setColumnWidth(2, 240); sh.setColumnWidth(7, 520); }
+  sh.clearContents();
+  sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
+  if (rows.length) { sh.getRange(2, 1, rows.length, 1).setNumberFormat('@'); sh.getRange(2, 1, rows.length, head.length).setValues(rows).setVerticalAlignment('top'); sh.getRange(2, 7, rows.length, 1).setWrap(true); }
 }
 
 /** 確認 Google 登入的身分證明是真的、是給這個網站的 */
