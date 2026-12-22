@@ -110,6 +110,7 @@ function handle_(req) {
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
   markLogin_(ss, idx);
+  try { backupNow(false); } catch (e) {}
   const people = rows.map(r => {
     const p = {
       name: pick_(r, ['姓名']),
@@ -304,7 +305,7 @@ function hlSave_(ss, req, me) {
  * 看得到的人：範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）；部員看不到，也看不到寫自己的紀錄。
  * 刪除：寫的人自己，或區級。
  */
-const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間'];
+const CARE_HEAD = ['日期', '姓名', '本部', '支部', '地區', '方式', '內容', '記錄人', '記錄時間', '下次聯絡'];
 const CARE_KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
 function careSheet_(ss) {
   let sh = ss.getSheetByName('關懷紀錄');
@@ -313,6 +314,7 @@ function careSheet_(ss) {
     sh.getRange(1, 1, 1, CARE_HEAD.length).setValues([CARE_HEAD]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
     sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.setColumnWidth(7, 360);
   }
+  if (String(sh.getRange(1, 10).getDisplayValue()).trim() !== '下次聯絡') sh.getRange(1, 10).setValue('下次聯絡').setFontWeight('bold');
   return sh;
 }
 function readCares_(ss, inScope) {
@@ -322,7 +324,7 @@ function readCares_(ss, inScope) {
     const from = Utilities.formatDate(new Date(Date.now() - 180 * 864e5), TZ, 'yyyy-MM-dd');
     return sh.getRange(2, 1, sh.getLastRow() - 1, CARE_HEAD.length).getDisplayValues().map((r, i) => ({
       row: i + 2, d: dateOf_(r[0]), name: String(r[1]).trim(), hq: String(r[2]).trim(), br: String(r[3]).trim(), area: String(r[4]).trim(),
-      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim()
+      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim(), next: dateOf_(r[9]) || ''
     })).filter(c => c.d && c.name && c.d >= from && inScope(c)).slice(-3000);
   } catch (e) { return []; }
 }
@@ -337,7 +339,8 @@ function careAdd_(ss, req, me, rows, inScope) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try {
-    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
+    const next = dateOf_(req.next) || '';
+    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), next]);
   } finally { lock.releaseLock(); }
   return { ok: true, cares: readCares_(ss, inScope) };
 }
@@ -557,6 +560,39 @@ function freshness_(ss, rows) {
   try { readTab_(ss, '出席').forEach(r => { const m = monthOf_(r['月份']); if (m && m > att) att = m; }); } catch (e) {}
   const goals = readTab_(ss, '地區目標');
   return { roster: rows.length ? changedOn_('roster', rows) : '', att: att, goals: goals.length ? changedOn_('goals', goals) : '' };
+}
+
+/* ---------- 自動備份 ----------
+ * 每週一次：有人登入時，如果上次備份超過 7 天，就把整份名單試算表複製一份到
+ * 雲端硬碟「中區男子部名單備份（勿外流）」資料夾，只留最近 8 份。資料夾不要共用給別人。
+ * 要馬上備份：在編輯器選 backupNow 按「執行」。
+ */
+const BACKUP_KEEP = 8;
+function backupFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('backup_folder');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = DriveApp.createFolder('中區男子部名單備份（勿外流）');
+  props.setProperty('backup_folder', f.getId());
+  return f;
+}
+function backupNow(weekly) {
+  const props = PropertiesService.getScriptProperties();
+  const due = () => Date.now() - Number(props.getProperty('backup_at') || 0) >= 7 * 864e5;
+  if (weekly === false && !due()) return '';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return '';
+  try {
+    if (weekly === false && !due()) return '';
+    props.setProperty('backup_at', String(Date.now()));
+    const ss = SpreadsheetApp.getActiveSpreadsheet(), folder = backupFolder_();
+    const name = ss.getName() + ' 備份 ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+    DriveApp.getFileById(ss.getId()).makeCopy(name, folder);
+    const files = []; const it = folder.getFiles(); while (it.hasNext()) files.push(it.next());
+    files.sort((a, b) => b.getDateCreated() - a.getDateCreated()).slice(BACKUP_KEEP).forEach(f => { try { f.setTrashed(true); } catch (e) {} });
+    if (typeof Logger !== 'undefined') Logger.log('已備份：' + folder.getName() + '／' + name);
+    return name;
+  } catch (e) { return ''; } finally { lock.releaseLock(); }
 }
 
 /* ---------- 座談會表 ----------
@@ -1059,6 +1095,7 @@ function authorize() {
   SITE_SETTINGS.forEach(([k, , d]) => { if (keys.indexOf(k) < 0) sh.appendRow([k, d]); });
   Logger.log('網站設定：' + JSON.stringify(siteSettings_()));
   Logger.log('傳達事項資料夾：' + docFolder_().getName());
+  Logger.log('備份資料夾：' + backupFolder_().getName());
   const d = dutySheet_();
   try { Logger.log('行事曆同步：新增 ' + syncDutyCal_(true) + ' 場活動'); } catch (e) { Logger.log('行事曆同步失敗：' + e); }
   Logger.log('創價班執勤表：' + d.getParent().getName() + ' 的「創價班」分頁，近期 ' + readDuty_().length + ' 場');
