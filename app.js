@@ -149,7 +149,9 @@ const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st ==
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const fromServer = () => live() && Array.isArray(auth.recs);
 const recs = () => fromServer() ? auth.recs : store.get('recs', []);
-const sameP = (r, name, area) => r.name === name && strip(r.area) === strip(area);
+// 本部、支部幹部名單上沒有地區：紀錄的地區是空的，畫面上的分組叫「○○幹部」
+const evN = t => String(t || '').replace(/\s+/g, ' ').trim();
+const sameP = (r, name, area) => r.name === name && (strip(r.area) === strip(area) || (!r.area && /幹部$/.test(area || '')));
 const recsOf = (name, area) => recs().filter(r => sameP(r, name, area)).sort((a, b) => b.d.localeCompare(a.d));
 const monthCnt = (p, area) => (p.month || 0) + recsOf(p.name, area).filter(r => r.d.startsWith(thisMonth())).length;
 const mdS = s => +s.slice(5, 7) + '/' + +s.slice(8, 10);
@@ -490,7 +492,7 @@ const attEvents = () => {
   return list;
 };
 const evPeople = ev => myAreas().filter(ev.who).map(a => ({ a, ps: a.people })).filter(x => x.ps.length);
-const evCount = ev => { const g = evPeople(ev); const rs = recs().filter(r => r.d === ev.ds && r.ev === ev.t); let n = 0, all = 0; g.forEach(({ a, ps }) => ps.forEach(p => { all++; if (rs.some(r => sameP(r, p.name, a.name))) n++; })); return [n, all]; };
+const evCount = ev => { const g = evPeople(ev); const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); let n = 0, all = 0; g.forEach(({ a, ps }) => ps.forEach(p => { all++; if (rs.some(r => sameP(r, p.name, a.name))) n++; })); return [n, all]; };
 pages.attend = () => {
   const st = pages.attend.st || (pages.attend.st = { ev: '', open: {} });
   const evs = attEvents();
@@ -508,7 +510,7 @@ pages.attend = () => {
   <p class="note">${fromServer() ? '打勾會直接寫進試算表「出席紀錄」分頁，名單和統整表一起更新。' : live() ? '名單伺服器還沒更新出席功能，打勾先記在這台手機。' : '示範版：打勾記在這台手機。正式版會寫進試算表「出席紀錄」，大家看到的統計一起更新。'}</p>`;
   }
   const g = evPeople(ev);
-  const rs = recs().filter(r => r.d === ev.ds && r.ev === ev.t);
+  const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t));
   const on = (p, a) => rs.some(r => sameP(r, p.name, a.name));
   const [n, all] = evCount(ev);
   st.list = g;
@@ -1018,7 +1020,7 @@ app.addEventListener('click', e => {
   if (t.id === 'dutyDel') { if (confirm('確定刪除這一場？')) saveDuty(pages.sokaban.st.edit, null, true); return; }
   if (d.evdone) { pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
   if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; render(); return scrollTo(0, 0); }
-  if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && r.ev === ev.t); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
+  if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
   if (d.sm !== undefined) { pages.attsum.st.m = +d.sm; return rerender(); }
   if (t.id === 'csvDl') { const rows = pages.attsum.st.csv || []; const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = '出席紀錄.csv'; a.click(); return; }
 });
@@ -1049,7 +1051,7 @@ if (!LIVE && store.get('recs', null) === null) {
 /* 打勾立刻記錄：先改畫面，再送到試算表（伺服器還沒更新時記在這台手機） */
 const attQ = { items: [], ev: null, h: 0 };
 function setAtt(ev, items) {
-  const apply = list => { items.forEach(it => { const i = list.findIndex(r => r.d === ev.ds && r.ev === ev.t && sameP(r, it.name, it.area)); if (it.on && i < 0) list.push({ d: ev.ds, ev: ev.t, name: it.name, area: it.area }); if (!it.on && i >= 0) list.splice(i, 1); }); return list; };
+  const apply = list => { items.forEach(it => { const i = list.findIndex(r => r.d === ev.ds && evN(r.ev) === evN(ev.t) && sameP(r, it.name, it.area)); if (it.on && i < 0) list.push({ d: ev.ds, ev: ev.t, name: it.name, area: it.area }); if (!it.on && i >= 0) list.splice(i, 1); }); return list; };
   if (fromServer()) {
     apply(auth.recs);
     if (attQ.ev && attQ.ev.key !== ev.key) flushAtt();
@@ -1060,12 +1062,12 @@ function setAtt(ev, items) {
 /* 別人打的勾：切換頁面時（最多每 30 秒一次）向試算表拿最新的出席紀錄 */
 let recsAt = 0;
 async function refreshRecs(force) {
-  if (!fromServer() || !auth.tok || attQ.items.length || (!force && Date.now() - recsAt < 30e3)) return;
+  if (!fromServer() || !auth.tok || attQ.items.length || attQ.busy || (!force && Date.now() - recsAt < 30e3)) return;
   recsAt = Date.now();
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'recs' }) });
     const j = await r.json();
-    if (!j.ok || !Array.isArray(j.recs) || attQ.items.length) return;
+    if (!j.ok || !Array.isArray(j.recs) || attQ.items.length || attQ.busy) return;
     if (j.me && auth.me && j.me.name && j.me.name !== auth.me.name) {
       auth.me.name = role.name = j.me.name;
       try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.me.name = j.me.name; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
@@ -1079,21 +1081,28 @@ async function refreshRecs(force) {
 }
 addEventListener('hashchange', () => refreshRecs());
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshRecs(); });
-async function flushAtt() {
+async function flushAtt(retry) {
   clearTimeout(attQ.h);
   const ev = attQ.ev, items = attQ.items.splice(0);
   if (!ev || !items.length) return;
+  attQ.busy = (attQ.busy || 0) + 1;
+  const keep = () => { if (!retry) { attQ.items.unshift(...items); attQ.ev = attQ.ev || ev; attQ.h = setTimeout(() => flushAtt(1), 3000); return true; } return false; };
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'checkin', d: ev.ds, ev: ev.t, items }) });
     const j = await r.json();
-    if (!j.ok) { toast(/token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '），請再勾一次'); return; }
+    if (!j.ok) { if (j.error === 'busy' && keep()) return; attNote(/token|expired/.test(j.error) ? '登入過期了，剛才勾的沒存到。請登出再登入，再勾一次。' : '剛才勾的沒存到（' + j.error + '），請再勾一次。'); undoAtt(ev, items); return; }
     if (!Array.isArray(j.recs)) { auth.recs = null; store.set('recs', (store.get('recs', [])).concat(items.filter(i => i.on).map(i => ({ d: ev.ds, ev: ev.t, name: i.name, area: i.area })))); toast('名單伺服器還沒更新，先記在這台手機'); return rerender(); }
     if (!attQ.items.length) auth.recs = j.recs;
     try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.recs = auth.recs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
-    toast('已存好・' + ev.t);
+    if (j.skipped) attNote(`有 ${j.skipped} 位沒存到：${(j.skippedNames || []).slice(0, 8).join('、')}${j.skipped > 8 ? '…' : ''}。名單上找不到他們，或不在你的範圍。其他人已存好。`);
+    else toast('已存好・' + ev.t);
     rerender();
-  } catch (e) { toast('網路不穩，沒存到，請再勾一次'); }
+  } catch (e) { if (!keep()) { attNote('網路不穩，剛才勾的沒存到，請再勾一次。'); undoAtt(ev, items); } }
+  finally { attQ.busy--; }
 }
+// 沒存到：畫面上的勾拿掉，並留一條不會自己消失的提示
+function undoAtt(ev, items) { if (!Array.isArray(auth.recs)) return; items.forEach(it => { const i = auth.recs.findIndex(r => r.d === ev.ds && evN(r.ev) === evN(ev.t) && sameP(r, it.name, it.area)); if (it.on && i >= 0) auth.recs.splice(i, 1); }); rerender(); }
+function attNote(msg) { let el = document.getElementById('attNote'); if (!el) { el = document.createElement('div'); el.id = 'attNote'; el.className = 'attnote'; el.setAttribute('role', 'alert'); document.body.appendChild(el); } el.innerHTML = `<span>${esc(msg)}</span><button type="button" aria-label="關閉">知道了</button>`; el.querySelector('button').onclick = () => el.remove(); }
 async function saveRole(k, fd) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'meet_role', hq: k.hq, area: k.area, grp: k.grp, mc: fd.mc, relax: fd.relax }) });

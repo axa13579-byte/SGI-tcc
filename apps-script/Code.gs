@@ -387,7 +387,7 @@ function careDel_(ss, req, me, inScope) {
  * 只能登記自己範圍內、名單上有的人。
  */
 function checkin_(ss, req, me, rows, inScope) {
-  const d = dateOf_(req.d), ev = String(req.ev || '').trim().slice(0, 100).replace(/^[=+\-@\s]+/, '');
+  const d = dateOf_(req.d), evN = x => String(x || '').replace(/\s+/g, ' ').trim(), ev = evN(req.ev).slice(0, 100).replace(/^[=+\-@\s]+/, '');
   if (!d || !ev) return { ok: false, error: 'bad_event' };
   const items = (req.items || []).slice(0, 800);
   const lock = LockService.getScriptLock();
@@ -400,15 +400,17 @@ function checkin_(ss, req, me, rows, inScope) {
     const data = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, h.length).getDisplayValues() : [];
     const key = (n, a) => n + '|' + norm_(a);
     const have = {};
-    data.forEach((r, i) => { if (dateOf_(r[col('日期')]) === d && String(r[col('活動')]).trim() === ev) have[key(String(r[col('姓名')]).trim(), r[col('地區')])] = i + 2; });
+    data.forEach((r, i) => { if (dateOf_(r[col('日期')]) === d && evN(r[col('活動')]) === ev) have[key(String(r[col('姓名')]).trim(), r[col('地區')])] = i + 2; });
     const stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
     const add = [], del = [];
-    let skipped = 0;
+    let skipped = 0; const skippedNames = [];
     const roster = rows.map(r => ({ name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) }));
     items.forEach(it => {
       const name = String(it.name || '').trim();
-      const p = roster.find(x => x.name === name && norm_(x.area) === norm_(it.area || ''));
-      if (!p || !inScope(p)) { skipped++; return; }
+      // 先用姓名＋地區對；本部、支部幹部名單上沒有地區，網站送來的是分組名稱，就改用「範圍內只有一位同名」來對
+      let p = roster.find(x => x.name === name && norm_(x.area) === norm_(it.area || ''));
+      if (!p) { const same = roster.filter(x => x.name === name && inScope(x)); if (same.length === 1) p = same[0]; }
+      if (!p || !inScope(p)) { skipped++; if (skippedNames.length < 30) skippedNames.push(name); return; }
       const k = key(p.name, p.area);
       if (it.on && !have[k]) {
         const row = h.map(c => ({ '日期': d, '活動': ev, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': safe_(me.name) || me.email, '登記時間': stamp })[c] ?? '');
@@ -417,7 +419,7 @@ function checkin_(ss, req, me, rows, inScope) {
     });
     del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add);
-    return { ok: true, added: add.length, removed: del.length, skipped: skipped, recs: readRecs_(ss, inScope) };
+    return { ok: true, added: add.length, removed: del.length, skipped: skipped, skippedNames: skippedNames, recs: readRecs_(ss, inScope) };
   } finally { lock.releaseLock(); }
 }
 
