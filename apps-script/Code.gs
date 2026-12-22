@@ -128,7 +128,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: me.scope === '全區' ? readApps_(ss, rows) : null, sess: sessMake_(email) };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, sess: sessMake_(email) };
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -488,8 +488,10 @@ function nameCands_(rows, name) {
 function readApps_(ss, rows) {
   try { return appRows_(ss).filter(a => a.st === '待審').map(a => ({ email: a.email, name: a.name, unit: a.unit, note: a.note, at: a.at, cands: nameCands_(rows, a.name) })); } catch (e) { return []; }
 }
+// 核准新人：只有區男子部長、區男子部企劃長（範圍要是全區；職務可以寫成「區男子部長」「區企劃長」等）
+const canApprove_ = me => me.scope === '全區' && String(me.role || '').split(/[、,，\/\s]+/).some(r => !/副/.test(r) && /區(男子部長|男子部企劃長|企劃長)$/.test(r));
 function appDecide_(ss, req, me, rows, ok) {
-  if (me.scope !== '全區') return { ok: false, error: 'no_permission' };
+  if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const email = String(req.email || '').trim().toLowerCase();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };

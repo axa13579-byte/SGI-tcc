@@ -690,7 +690,7 @@ pages.approve = () => {
   const sc = c => ({ 全區: '全區所有人', 本部: c.hq, 支部: strip(c.br) + '支部', 地區: strip(c.area) + '地區' }[c.scope] || c.scope);
   return `${head('home', '登入申請')}
   ${title('APPROVE', '', '登入', '申請', '新的人登入後送出申請，你核准了他就能進來。')}${gate()}
-  ${live() && auth.me.scope !== '全區' ? '<p class="card" style="margin:16px 20px 0">只有區級可以核准。</p>' : list.length ? `<section class="sec"><div class="list" style="gap:12px">${list.map((a, i) => `<form class="card apForm" data-email="${esc(a.email)}" style="display:flex;flex-direction:column;gap:8px">
+  ${live() && !auth.apps ? '<p class="card" style="margin:16px 20px 0">只有區男子部長、區男子部企劃長可以核准新人。</p>' : list.length ? `<section class="sec"><div class="list" style="gap:12px">${list.map((a, i) => `<form class="card apForm" data-email="${esc(a.email)}" style="display:flex;flex-direction:column;gap:8px">
      <div><b style="font-size:17px">${esc(a.name)}</b> <small style="color:var(--mute)">${esc(a.at)} 申請</small><div style="font-size:14px;color:var(--mute);word-break:break-all">${esc(a.email)}${a.unit ? '・自己填：' + esc(a.unit) : ''}${a.note ? '・' + esc(a.note) : ''}</div></div>
      <b style="font-size:14px">${a.cands.length ? (a.cands.length > 1 ? '名單上有 ' + a.cands.length + ' 位可能是他，請選一位：' : '名單上對到：') : '名單上找不到這個姓名'}</b>
      ${a.cands.map((c, j) => `<label style="display:flex;gap:10px;align-items:flex-start;border:1.5px solid #E4E7EC;border-radius:12px;padding:10px;cursor:pointer"><input type="radio" name="pick" value="${j}" ${a.cands.length === 1 ? 'checked' : ''} required style="width:20px;height:20px;margin-top:2px;accent-color:var(--b)"><span><b>${esc(c.name)}</b>・${esc(c.role)}<br><small style="color:var(--mute)">${esc([c.hq, c.br && strip(c.br) + '支部', c.area && strip(c.area) + '地區'].filter(Boolean).join(' '))}</small><br><small>登入後看得到：<b style="color:var(--r)">${esc(sc(c))}</b></small></span></label>`).join('')}
@@ -703,7 +703,7 @@ async function appApi(body, okMsg) {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
     const j = await r.json();
     if (Array.isArray(j.apps)) { auth.apps = j.apps; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.apps = j.apps; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
-    toast(j.ok ? okMsg : j.error === 'changed' ? '這筆申請已經有人處理了' : j.error === 'no_permission' ? '只有區級可以核准' : '沒成功（' + j.error + '）');
+    toast(j.ok ? okMsg : j.error === 'changed' ? '這筆申請已經有人處理了' : j.error === 'no_permission' ? '只有區男子部長、區企劃長可以核准' : '沒成功（' + j.error + '）');
   } catch (e) { toast('網路有問題，請再試一次'); }
   rerender();
 }
