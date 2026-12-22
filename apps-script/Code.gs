@@ -507,7 +507,7 @@ function readApps_(ss, rows) {
   try { return appRows_(ss).filter(a => a.st === '待審').map(a => ({ email: a.email, name: a.name, unit: a.unit, note: a.note, at: a.at, cands: nameCands_(rows, a.name) })); } catch (e) { return []; }
 }
 // 核准新人：只有區男子部長、區男子部企劃長（範圍要是全區；職務可以寫成「區男子部長」「區企劃長」等）
-const canApprove_ = me => me.scope === '全區' && String(me.role || '').split(/[、,，\/\s]+/).some(r => !/副/.test(r) && /區(男子部長|男子部企劃長|企劃長)$/.test(r));
+const canApprove_ = me => me.scope === '全區' && String(me.role || '').split(/[、,，\/\s]+/).some(r => !/副/.test(r) && /^(台中)?中?區(男子部長|男子部企劃長|企劃長)$/.test(r));
 function appDecide_(ss, req, me, rows, ok) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const email = String(req.email || '').trim().toLowerCase();
