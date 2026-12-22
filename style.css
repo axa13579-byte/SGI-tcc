@@ -343,3 +343,4 @@ details.ar summary .num{font-size:26px}
 @media(min-width:1000px){#tour{align-items:center;padding-bottom:16px}}
 @media print{#strip,#nav,#navBg,#moreBtn,.noprint,#toast{display:none!important}body{background:#fff!important}.report{padding:0;max-width:none}.rp-k{break-inside:avoid}#app{margin:0!important;padding:0!important}}
 .docrow{flex-wrap:wrap;row-gap:8px}.docrow .main{flex:1 1 calc(100% - 110px);min-width:0}
+.newver{position:fixed;left:50%;transform:translateX(-50%);top:46px;z-index:60;background:var(--r);color:#fff;border:0;border-radius:999px;padding:10px 18px;font:inherit;font-size:15px;font-weight:700;box-shadow:0 8px 24px rgba(16,24,40,.3);cursor:pointer}
