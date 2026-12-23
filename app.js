@@ -303,9 +303,9 @@ pages.home = () => {
   ${goalBlock(goals)}`;
 };
 
-// 一鍵傳到 LINE（手機會打開 LINE 選聊天室；電腦會開 LINE 分享頁）
+// 一鍵傳到 LINE（手機會打開 LINE 選聊天室；電腦改成複製文字）
 const siteUrl = h => location.origin + location.pathname + h;
-const lineBtn = (text, small) => `<a class="chip line" href="https://line.me/R/share?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="font-size:${small ? 13 : 14}px;padding:0 12px;display:inline-flex;align-items:center;gap:4px;background:#06C755;color:#fff;border-color:#06C755">傳到 LINE</a>`;
+const lineBtn = (text, small) => `<a class="chip line" data-line="${esc(text)}" href="https://line.me/R/share?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="font-size:${small ? 13 : 14}px;padding:0 12px;display:inline-flex;align-items:center;gap:4px;background:#06C755;color:#fff;border-color:#06C755">傳到 LINE</a>`;
 const EV_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
 const evKey = s => String(s || '').replace(/[\s　]/g, '');
 const evRoleFor = (d, t) => auth.evroles && Array.isArray(auth.evroles.list) ? auth.evroles.list.find(x => x.d === d && evKey(x.ev) === evKey(t)) : null;
@@ -889,6 +889,14 @@ async function checkVer() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVer(); });
 setTimeout(checkVer, 3000); setInterval(checkVer, 30 * 60 * 1000);
+/* 電腦版 LINE 不支援從網頁直接分享：電腦上改成複製文字，到 LINE 貼上；手機照舊直接開 LINE */
+const isPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[data-line]'); if (!a || isPhone()) return;
+  e.preventDefault();
+  const t = a.dataset.line, done = () => toast('已複製，打開電腦版 LINE 貼到聊天室就好'), fail = () => { prompt('請複製下面的文字，貼到 LINE：', t); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fail); else fail();
+});
 /* ---------- 加到手機桌面 ---------- */
 let a2hsEv = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); a2hsEv = e; if ((location.hash || '#home') === '#home') rerender(); });
