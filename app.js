@@ -516,12 +516,13 @@ pages.attend = () => {
   if (!ev) {
     st.ev = '';
     const row = e => { const [n, all] = evCount(e); return `<button class="row evrow" data-ev="${esc(e.key)}"><span class="num" style="font-size:18px;color:${e.ds === ymd(today) ? R : B};width:50px;flex:none">${md(e.d)}</span><span class="main" style="text-align:left"><b style="font-size:15px">${esc(e.t)}</b><small>${esc(e.k)}・${WK[e.d.getDay()]}</small></span><span class="tag ${n ? 'b' : 'y'}" style="flex:none">${n} / ${all}</span></button>`; };
-    const soon = addD(today, 14), past = evs.filter(e => e.d <= today).sort((a, b) => b.d - a.d), next = evs.filter(e => e.d > today && e.d <= soon).sort((a, b) => a.d - b.d);
+    const soon = addD(today, 14), td = ymd(today), now = evs.filter(e => e.ds === td), past = evs.filter(e => e.d < today && e.ds !== td).sort((a, b) => b.d - a.d), next = evs.filter(e => e.d > today && e.d <= soon).sort((a, b) => a.d - b.d);
     return `${head('roster', '我的名單・活動點名')}
   ${title('CHECK-IN', '活動', '點名', '', '點進一場活動，勾有來的夥伴，馬上就算一次出席。')}${gate()}
   ${role.lvl === 0 ? `<a class="btn ghost" href="#attsum" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>出席統整表（區級）</span><span>→</span></a>` : ''}
-  <section class="sec"><div class="sechead"><h2>今天和最近</h2><span class="sample">右邊是已到 / 應到</span></div><div class="list">${past.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">最近一個月沒有活動。</p>'}</div></section>
+  <section class="sec"><div class="sechead"><h2>今天・${md(today)}（${WK[today.getDay()]}）</h2><span class="sample">右邊是已到 / 應到</span></div><div class="list">${now.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">今天沒有活動。</p>'}</div></section>
   <section class="sec"><div class="sechead"><h2>接下來兩週</h2></div><div class="list">${next.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">還沒有排定的活動。</p>'}</div></section>
+  <section class="sec"><div class="sechead"><h2>補點名</h2><span class="sample">最近一個月，新的在上面</span></div><div class="list">${past.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">最近一個月沒有活動。</p>'}</div></section>
   <section class="sec"><div class="sechead"><h2>其他活動</h2></div><form class="card" id="addEv" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center"><input id="evT" class="search" placeholder="活動名稱，例如：家庭訪問、唱題會" aria-label="活動名稱" style="margin:0;grid-column:1/-1"><input id="evD" type="date" value="${ymd(today)}" aria-label="日期" style="min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;width:100%"><button class="btn" type="submit">建立並點名</button></form><p style="margin:8px 4px 0;font-size:13px;color:var(--mute)">日曆上沒有的活動，自己建一場來點名。</p></section>
   <p class="note">${fromServer() ? '打勾會直接寫進試算表「出席紀錄」分頁，名單和統整表一起更新。' : live() ? '名單伺服器還沒更新出席功能，打勾先記在這台手機。' : '示範版：打勾記在這台手機。正式版會寫進試算表「出席紀錄」，大家看到的統計一起更新。'}</p>`;
   }
@@ -887,7 +888,15 @@ async function checkVer() {
     }
   } catch (e) {} finally { verBusy = 0; }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVer(); });
+// 網站一直開著過了午夜（手機桌面版常這樣）：切回來時日期換了就重新整理，今天的活動才對
+function checkDay() {
+  let d; try { d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date()); } catch (e) { return; }
+  if (d === ymd(today)) return;
+  const ae = document.activeElement, typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+  if (!typing && !document.getElementById('docView') && !document.getElementById('tour')) location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkDay(); checkVer(); } });
+setInterval(checkDay, 10 * 60 * 1000);
 setTimeout(checkVer, 3000); setInterval(checkVer, 30 * 60 * 1000);
 /* 電腦版 LINE 不支援從網頁直接分享：電腦上改成複製文字，到 LINE 貼上；手機照舊直接開 LINE */
 const isPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
