@@ -1232,7 +1232,7 @@ async function docBlob(id) {
 }
 /* ---------- 傳達重點：從 PDF 讀出文字、分段，區級勾選要公開的段落 ---------- */
 // 傳達資料 PDF 文字 → 一段一段（壹、貳…大段，一、二、…小段）
-const L1 = /^[壹貳參肆伍陸柒捌玖拾]+、\s*/, L2 = /^[一二三四五六七八九十]+、\s*/;
+const L1 = /^(?:[壹貳參肆伍陸柒捌玖拾]+|序)、\s*/, L2 = /^[一二三四五六七八九十]+、\s*/;
 const MARK = /^(\||（[一二三四五六七八九十]+）|\(\d+\)|\d+[.、．]|[一二三四五六七八九十]+、|[壹貳參肆伍陸柒捌玖拾]+、|[●•◎※★■□◆▲►✓]|序\s)/;
 const BRIEF_ALL = /座談會|弘教|擴大目標|廣布目標|年間主要活動|活動主題|活動大綱|御本尊|新會員|實動會員|創價新聞/;
 function tidyBrief(lines) {
@@ -1242,6 +1242,21 @@ function tidyBrief(lines) {
 }
 function splitBrief(text) {
   let lines = String(text).split('\n').map(l => l.replace(/\s+/g, ' ').trim());
+  // 檔案第一行寫「區級以上」「地區級以上」：整份最多給到那一級看
+  const lvLine = lines.find(Boolean) || '', cap = /^區級以上$/.test(lvLine) ? '區級' : /^地區級以上$/.test(lvLine) ? '幹部' : '';
+  if (cap) lines = lines.slice(lines.indexOf(lvLine) + 1);
+  // 男子部傳達資料的格式：大標題是「1、 青年部…」（沒有壹、貳）。換成大標題，前面的話當「前言」
+  const NUM = /^(\d{1,2})、\s*(\S.{0,29})$/;
+  if (!lines.some(l => L1.test(l))) {
+    const heads = lines.map((l, i) => [l.match(NUM), i]).filter(([m]) => m);
+    if (heads.length >= 2 && +heads[0][0][1] === 1) {
+      const CN = '壹貳參肆伍陸柒捌玖拾';
+      let want = 1;
+      heads.forEach(([m, i]) => { if (+m[1] === want && want <= 10) { lines[i] = CN[want - 1] + '、' + m[2]; want++; } });
+      const first = heads[0][1];
+      if (lines.slice(0, first).some(l => l && !/區長會|傳達資料$/.test(l))) lines.splice(lines.slice(0, first).findIndex(l => l && !/區長會|傳達資料$/.test(l)), 0, '序、前言');
+    }
+  }
   const pg = l => /^\d{1,3}$/.test(l);
   const lastL1 = lines.reduce((a, l, i) => L1.test(l) ? i : a, -1);
   const secs = []; let s1 = null, cur = null;
@@ -1268,7 +1283,9 @@ function splitBrief(text) {
     const body = (x.t.length > 36 ? x.t + '\n' : '') + tidyBrief(x.body);
     const other = /婦人部|壯年部|女子部/.test(head) && !/男子部|四部|青年/.test(head);
     const on = BRIEF_ALL.test(title) && !other;
-    return { t: title.slice(0, 100), c: body.trim(), aud: on ? '全體' : '幹部', on };
+    const secret = /請勿外傳|勿外流/.test(body);
+    const aud = secret || cap === '區級' ? '區級' : on && !cap ? '全體' : '幹部';
+    return { t: title.slice(0, 100), c: body.trim(), aud, on: on || !!cap };
   }).filter(x => x.t);
 }
 // 一頁 PDF → 文字行；表格（Word 轉 PDF 會畫出每格的框）還原成「| 格 | 格 |」，跨列的格子用 ^
