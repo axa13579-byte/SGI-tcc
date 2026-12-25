@@ -1038,28 +1038,32 @@ async function sendApply(fd) {
   } catch (e) { toast('網路有問題，請再試一次'); }
   rerender();
 }
+const DOC_KINDS = ['男子部資料', '全國區長會資料', '其他'];
+const kindOf = d => DOC_KINDS.includes(d.kind) ? d.kind : '其他';
 pages.files = () => {
   const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
-  const st = pages.files.st || (pages.files.st = { lv: '全部' }), uf = st.form || {};
-  const seen = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
+  const st = pages.files.st || (pages.files.st = { lv: '全部', kd: '全部' }), uf = st.form || {};
+  const inLv = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || (lvOf(b.lv) === '區級以上') - (lvOf(a.lv) === '區級以上') || b.at - a.at);
+  const kd = st.kd || '全部', seen = inLv.filter(d => kd === '全部' || kindOf(d) === kd);
   const months = [...new Set(seen.map(d => d.month))];
   const admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0;
   return `${head('home', '資料')}
-  ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
+  ${title('BRIEFING', '', '傳達', '事項', '每個月的男子部資料和全國區長會資料，都放在這裡。')}
   ${roleSelect()}
   ${hlCards(0, st.hm)}
   ${admin ? `<section class="sec"><details class="upwrap"${picked.length || st.busy ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${esc(uf.month || thisMonth())}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
-     <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px">${['全國區長會資料', '男子部資料', '其他'].map(k => `<option${uf.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label></div>
+     <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px">${DOC_KINDS.map(k => `<option${uf.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label></div>
     <div style="margin-top:12px;font-size:14px;font-weight:700">給誰看</div>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${(uf.lv ? uf.lv === k : !i) ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px">${pickedHtml()}</div>
     <button class="btn" type="submit" id="upBtn"${st.busy ? ' disabled' : ''} style="width:100%;margin-top:12px">${st.busy ? esc(st.busy) : liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
-  <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
-  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
-    : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
+  ${docs.some(d => d.live || canSee(d.lv)) ? `<div class="tabs" role="group" aria-label="資料類別" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);margin-top:20px">${['全部', ...DOC_KINDS].map(k => `<button class="${kd === k ? 'on' : ''}" aria-pressed="${kd === k}" data-dkd="${k}">${k === '全部' ? k : k.replace(/資料$/, '')}<small>${inLv.filter(d => k === '全部' || kindOf(d) === k).length} 份</small></button>`).join('')}</div>` : ''}
+  <div class="chips" style="padding:14px 20px 0;align-items:center"><span style="font-size:13px;font-weight:700;color:var(--mute)">給誰看</span>${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
+  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div>${DOC_KINDS.map(k => [k, seen.filter(d => d.month === m && kindOf(d) === k)]).filter(([, ds]) => ds.length).map(([k, ds]) => `<h3 class="dockind">${k}</h3><div class="list">${ds.map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div>`).join('')}</section>`).join('')
+    : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? docs.length ? '這個分類目前沒有資料。' : '還沒有資料，從上面上傳第一份。' : docs.length ? '這個分類目前沒有資料。' : '這個月還沒有傳達資料。'}</p>`}
   <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
    ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
   <p class="note">${liveDocs() ? '檔案存在區男子部長的雲端硬碟（不公開），只有登入、而且有權限的幹部能在這裡看：「區級以上」只有區級看得到，「地區級以上」所有幹部都看得到。PDF 和圖片可以直接看內容，Word、PPT 請下載或先存成 PDF 再上傳。' : ''}</p><p class="note" style="${liveDocs() ? 'display:none' : ''}">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
@@ -1143,6 +1147,7 @@ app.addEventListener('click', e => {
   if (d.copen) { const st = pages.encourage.st; st.open = st.open === d.copen ? '' : d.copen; return rerender(); }
   if (d.cdel) { const [row, name, ...at] = d.cdel.split('|'); if (confirm('確定刪除這筆紀錄？')) careApi({ action: 'care_del', row: +row, name, at: at.join('|') }, '已刪除'); return; }
   if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
+  if (d.dkd) { pages.files.st.kd = d.dkd; return rerender(); }
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
@@ -1368,6 +1373,7 @@ async function uploadDocs() {
   } finally { clearInterval(tick); st.busy = ''; }
   // 沒傳成功的留在清單裡，修好再按一次就好
   picked = failed.map(x => x[0]); dirtyForm = null; if (!failed.length) st.form = null;
+  if (n && st.kd !== '全部') st.kd = kind; // 剛傳好的檔案要看得到
   if (location.hash === '#files') rerender();
   if (failed.length) attNote((n ? '已上傳 ' + n + ' 個，' : '') + '有 ' + failed.length + ' 個沒上傳成功：' + failed.map(([f, w]) => f.name + '（' + w + '）').join('、'));
   else toast('已上傳 ' + n + ' 個檔案');

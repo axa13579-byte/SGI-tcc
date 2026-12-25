@@ -365,3 +365,4 @@ details.ar summary .num{font-size:26px}
 /* 拖檔案進來時，框亮起來；上傳中按鈕變淡 */
 #drop.over{background:#E7EDFA!important;border-color:var(--b)!important}#drop.over *{pointer-events:none}
 #upBtn:disabled{opacity:.75;cursor:progress}
+.dockind{margin:14px 0 8px;font-size:15px;font-weight:900;color:var(--mute)}
