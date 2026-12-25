@@ -121,6 +121,7 @@ const signErr = (j, remembered) => j.error === 'not_allowed' ? (j.email || '這�
 const loginCall = async token => (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, defer: 1 }) })).json();
 async function signIn(token, remembered) {
   auth.state = 'loading'; auth.err = ''; auth.applyFor = null; auth.retry = null; auth.slow = 0; rerender();
+  const t0 = performance.now();
   const slow = setTimeout(() => { auth.slow = 1; const el = document.getElementById('loadMsg'); if (el) el.textContent = '還在讀名單，請再等一下…'; }, 6000);
   const transient = j => !j.ok && !BAD_SESS.test(j.error) && !/^(bad_scope|same_name|bad_client|bad_issuer|email_not_verified)$/.test(j.error);
   try {
@@ -135,6 +136,7 @@ async function signIn(token, remembered) {
     } else {
       if (j.sess) { token = j.sess; try { localStorage.setItem('zq_sess', j.sess); } catch (e) {} }
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
+      auth.perf = { all: performance.now() - t0, srv: j.ms || 0 };
       applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
       setTimeout(() => afterLogin(token), 300);
     }
@@ -816,7 +818,7 @@ function adminCard() {
   const n = (auth.apps || []).length, st = staleList();
   return `<section class="sec"><div class="card" style="border:2px solid var(--ink);display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">管理（只有區男子部長、區企劃長看得到）</b>
    ${st.map(t => `<div style="background:#FFF4D1;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700">⚠ ${esc(t)}</div>`).join('')}
-   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="chip ${n ? 'on' : ''}" href="#approve" style="justify-content:center;font-size:14px">登入申請${n ? ' ' + n : ''}</a><a class="chip" href="#logins" style="justify-content:center;font-size:14px">登入狀況</a></div></div></section>`;
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="chip ${n ? 'on' : ''}" href="#approve" style="justify-content:center;font-size:14px">登入申請${n ? ' ' + n : ''}</a><a class="chip" href="#logins" style="justify-content:center;font-size:14px">登入狀況</a></div>${auth.perf ? `<small style="color:var(--mute)">這次登入等了 ${(auth.perf.all / 1000).toFixed(1)} 秒${auth.perf.srv ? `（後台 ${(auth.perf.srv / 1000).toFixed(1)} 秒）` : ''}</small>` : ''}</div></section>`;
 }
 /* ---------- 登入狀況 ---------- */
 pages.logins = () => {
