@@ -355,3 +355,5 @@ details.ar summary .num{font-size:26px}
 .spin{width:22px;height:22px;flex:none;border-radius:50%;border:3px solid #E4E7EC;border-top-color:var(--b);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
+/* 打開「更多」選單時，先收起提示，免得蓋住按鈕（關掉選單會再出現） */
+@media (max-width:999px){body:has(#nav.open) .attnote{display:none}}

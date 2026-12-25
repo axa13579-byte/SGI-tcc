@@ -1028,16 +1028,16 @@ function dutySafe_() {
  * 行事曆名稱可在「設定」分頁 A 欄「行事曆名稱」改。
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
-/** 網站「活動提醒」：這週一到下週日的行事曆活動，暫存 10 分鐘 */
-function calEvents_(any) { return cached_('cal', 'cal_v2_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), 600, any, readCal_); }
+/** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
+function calEvents_(any) { return cached_('cal', 'cal_v3_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), 600, any, readCal_); }
 function readCal_() {
   const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
   const cal = CalendarApp.getCalendarsByName(name)[0];
   if (!cal) throw new Error('找不到行事曆「' + name + '」');
   const now = new Date();
-  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
-  const end = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 14);
-  const list = cal.getEvents(mon, end).map(e => {
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 32);
+  const list = cal.getEvents(from, end).map(e => {
     const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
     const us = t.indexOf('_');
@@ -1045,7 +1045,7 @@ function readCal_() {
     const all = e.isAllDayEvent();
     return { d: Utilities.formatDate(e.getStartTime(), TZ, 'yyyy-MM-dd'), s: all ? '' : Utilities.formatDate(e.getStartTime(), TZ, 'HH:mm'), e: all ? '' : Utilities.formatDate(e.getEndTime(), TZ, 'HH:mm'), t: safe_(t, 80), p: safe_(p, 60) };
   });
-  return { list: list, at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
+  return { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
 }
 function calSafe_(any) { try { return calEvents_(any); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 /** 集合時間：活動開始前 30 分鐘；總會提前 1 小時 30 分 */
