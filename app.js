@@ -93,7 +93,7 @@ function applyLive(j) {
   auth.state = 'in'; auth.me = me; auth.err = '';
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
-  auth.goals = j.goals || null;
+  auth.goals = j.goals || null; auth.kyodai = /^https:\/\//.test(j.kyodai || '') ? j.kyodai : '';
   auth.apps = Array.isArray(j.apps) ? j.apps : null; auth.admin = !!j.admin; auth.docAdmin = 'admin' in j ? !!j.admin : j.me.scope === '全區'; auth.fresh = j.fresh || null; auth.trend = j.trend || null;
   auth.recs = Array.isArray(j.recs) ? j.recs : null;
 }
@@ -650,6 +650,40 @@ pages.students = () => {
   <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
 };
 
+/* ---------- 創價班年度企劃（內容登入後才從後台讀，不放在公開的程式裡）---------- */
+const plan = { d: null, err: '', busy: false };
+async function loadPlan() {
+  if (plan.busy) return;
+  plan.busy = true; plan.err = '';
+  const j = await docApi({ action: 'plan' }, 45e3);
+  plan.busy = false;
+  if (j.ok && j.plan) plan.d = j.plan;
+  else plan.err = j.error === 'unknown_action' || j.error === 'no_plan' ? '後台還沒放上年度企劃，請晚一點再看。' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次。' : '讀不到年度企劃，請再試一次。';
+  if (location.hash === '#sokaban' && pages.sokaban.st.t === 2) rerender();
+}
+const planTab = st => {
+  if (!live()) return '<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">登入後才看得到年度企劃。</p>';
+  const p = plan.d;
+  if (!p) {
+    if (plan.err) return `<div class="card" style="margin:16px 20px 0"><p role="alert" style="margin:0 0 12px;font-size:15px">${esc(plan.err)}</p><button class="btn" id="planRetry">再試一次</button></div>`;
+    setTimeout(loadPlan, 0);
+    return '<div class="card" style="margin:16px 20px 0"><p class="loadrow"><i class="spin" aria-hidden="true"></i><span role="status">正在讀年度企劃…</span></p></div>';
+  }
+  const y = today.getFullYear(), q = y < p.year ? 0 : y > p.year ? 3 : Math.floor(today.getMonth() / 3), S = p.seasons[q], Q = '一二三四';
+  const idea = n => p.ideas.find(x => x.n === n) || { n, how: '', ppl: '', time: '', book: '', cat: '' };
+  const cats = [...new Set(p.ideas.map(x => x.cat))], cat = st.cat || idea(S.main[0]).cat;
+  const row = x => `<div class="row" style="align-items:flex-start"><div class="main"><b>${esc(x.n)}${S.main.includes(x.n) ? ' <span class="tag y">第${Q[q]}季主打</span>' : ''}</b><div style="font-size:15px;margin-top:2px">${esc(x.how)}</div><small style="margin-top:4px">${esc(x.ppl)}・${esc(x.time)}</small><small>《新・人間革命》${esc(x.book)}</small></div></div>`;
+  return `<section class="sec" style="padding-top:16px"><div class="card" style="background:var(--y)"><div style="font-size:13px;font-weight:700">${y < p.year ? esc(p.year) + ' 年第一季主打・1 月開始' : y > p.year ? esc(p.year) + ' 年第四季主打' : '這一季主打・第' + Q[q] + '季（' + esc(S.m) + '）'}</div><div style="font-size:26px;font-weight:900;line-height:1.3">${S.main.map(esc).join('、')}</div><p style="margin:6px 0 0;font-size:15px">${esc(S.t)}</p></div>
+  <details class="card" style="margin-top:12px;padding:0"><summary style="padding:14px 16px;cursor:pointer;font-weight:700">看全年四季</summary><div style="padding:0 0 6px">${p.seasons.map((s, i) => `<div class="row" style="align-items:flex-start;border-top:1px solid #EEF0F4"><div style="width:86px;flex:none;font-size:14px;font-weight:700;color:var(--b)">第${Q[i]}季<small style="font-weight:500">${esc(s.m)}</small></div><div class="main"><b>${s.main.map(esc).join('、')}</b><small>${esc(s.t)}</small></div></div>`).join('')}</div></details></section>
+  <section class="sec"><div class="sechead"><h2>${esc(p.year)} 年度重點</h2></div><div class="card"><div style="font-size:13px;color:var(--mute)">年度口號</div><div style="font-size:22px;font-weight:900;color:var(--r)">${esc(p.slogan)}</div><p style="margin:6px 0 0;font-size:15px">${esc(p.purpose)}</p>
+   <div class="kv" style="margin-top:12px">${p.keys.map(([a, b]) => `<div><b style="font-size:20px;color:var(--b)">${esc(a)}</b>${esc(b)}</div>`).join('')}</div></div></section>
+  <section class="sec"><div class="sechead"><h2>${p.ideas.length} 項兄弟時光企劃</h2></div><div class="chips" style="margin-bottom:12px">${[...cats, '全部'].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-pcat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+   <div class="list">${p.ideas.filter(x => cat === '全部' || x.cat === cat).map(row).join('')}</div>
+   ${/^https:/.test(p.site) ? `<a class="btn" style="width:100%;margin-top:12px" href="${esc(p.site)}" target="_blank" rel="noopener">到「兄弟時光」網站拿活動包、填回饋 ↗</a>` : ''}</section>
+  <section class="sec"><div class="sechead"><h2>常查的規定</h2></div><div class="list">${p.rules.map(r => `<details class="ar"><summary><b style="flex:1">${esc(r.t)}</b><span style="color:var(--b);font-size:14px;font-weight:700">看內容</span></summary><div style="padding:0 16px 14px">${r.rows.map(([h, ls]) => `${h ? `<div style="font-weight:700;margin-top:10px">${esc(h)}</div>` : ''}${ls.length > 1 ? `<ol style="margin:4px 0 0;padding-left:22px;font-size:15px">${ls.map(l => `<li>${esc(l)}</li>`).join('')}</ol>` : `<div style="font-size:15px">${esc(ls[0])}</div>`}`).join('')}${r.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">${esc(r.note)}</p>` : ''}</div></details>`).join('')}</div>
+   <button class="btn ghost" id="planPdf" style="width:100%;margin-top:12px">看完整企劃 PDF（含 Q&amp;A）</button></section>`;
+};
+
 pages.sokaban = () => {
   const st = pages.sokaban.st || (pages.sokaban.st = { t: 0, edit: null });
   const ps = myPeople().filter(p => hasT(p, '創價班'));
@@ -674,13 +708,13 @@ pages.sokaban = () => {
     <div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>
     ${x.note ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">備註：${esc(x.note)}</div>` : ''}</div>`;
   return `<div class="dark" style="background:var(--ink);color:#fff;position:relative;overflow:hidden;padding-bottom:24px">${head('home', '人才單位')}<div class="ttl"><div class="eyebrow" style="color:var(--y)">SOKAHAN</div><h1 style="color:#fff">創價班</h1><p class="sub" style="color:#D0D5DD">守護會員，就是守護廣布的前線。</p></div></div>
-  <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
+  <div class="tabs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單', '年度企劃'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
   ${st.t === 0 ? `<div class="card" style="margin:16px 20px 0;background:var(--y)"><div style="font-size:13px;font-weight:700">我的下一次執勤</div><div style="font-size:24px;font-weight:900">${next ? md(next.date) + '（' + WK[next.date.getDay()] + '）' + esc(next.time) : '目前沒有排到你'}</div><div style="font-size:14px">${next ? esc(next.ev) + (myRole(next) ? '・' + myRole(next) : '') + (next.gather ? '・集合 ' + esc(next.gather) : '') : '排班後這裡會顯示你的下一場'}</div></div>
   <section class="sec"><div class="sechead"><h2>近期執勤表</h2>${liveDuty ? (isAdmin ? `<button class="chip" id="dutyAdd" style="font-size:14px">＋ 新增場次</button>` : '') : '<span class="sample">示範：活動取自日曆，人員待執勤表</span>'}</div>
   ${st.edit && !st.edit.row ? form(st.edit) : ''}
   ${list.map(card).join('') || '<p class="card" style="color:var(--mute);font-size:14px">還沒有排任何場次。</p>'}</section>`
-  : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(aName(p.area))}・${esc(p.group)}</small></div>${telOf(p)}</div>`).join('')}</div></section>`}
-  <p class="note">${liveDuty ? '執勤表存在試算表的「創價班」分頁：負責人可以直接在試算表填，也可以在這裡按「修改」。區級可以新增場次。' : '登入後會顯示試算表「創價班」分頁的執勤表。'}${live() && auth.duty && auth.duty.error ? `<br><span style="color:var(--r)">讀不到執勤表（${esc(auth.duty.error)}）</span>` : ''}</p>`;
+  : st.t === 2 ? planTab(st) : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(aName(p.area))}・${esc(p.group)}</small></div>${telOf(p)}</div>`).join('')}</div></section>`}
+  ${st.t === 2 ? '' : `<p class="note">${liveDuty ? '執勤表存在試算表的「創價班」分頁：負責人可以直接在試算表填，也可以在這裡按「修改」。區級可以新增場次。' : '登入後會顯示試算表「創價班」分頁的執勤表。'}${live() && auth.duty && auth.duty.error ? `<br><span style="color:var(--r)">讀不到執勤表（${esc(auth.duty.error)}）</span>` : ''}</p>`}`;
 };
 
 /* ---------- 組織圖（依名單，照登入範圍）---------- */
@@ -1004,17 +1038,17 @@ async function sendApply(fd) {
   } catch (e) { toast('網路有問題，請再試一次'); }
   rerender();
 }
-const DOC_KINDS = ['全國區長會資料', '男子部資料', '其他'];
+const DOC_KINDS = ['男子部資料', '全國區長會資料', '其他'];
 const kindOf = d => DOC_KINDS.includes(d.kind) ? d.kind : '其他';
 pages.files = () => {
   const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
   const st = pages.files.st || (pages.files.st = { lv: '全部', kd: '全部' }), uf = st.form || {};
-  const inLv = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
+  const inLv = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || (lvOf(b.lv) === '區級以上') - (lvOf(a.lv) === '區級以上') || b.at - a.at);
   const kd = st.kd || '全部', seen = inLv.filter(d => kd === '全部' || kindOf(d) === kd);
   const months = [...new Set(seen.map(d => d.month))];
   const admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0;
   return `${head('home', '資料')}
-  ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
+  ${title('BRIEFING', '', '傳達', '事項', '每個月的男子部資料和全國區長會資料，都放在這裡。')}
   ${roleSelect()}
   ${hlCards(0, st.hm)}
   ${admin ? `<section class="sec"><details class="upwrap"${picked.length || st.busy ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
@@ -1026,12 +1060,12 @@ pages.files = () => {
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px">${pickedHtml()}</div>
     <button class="btn" type="submit" id="upBtn"${st.busy ? ' disabled' : ''} style="width:100%;margin-top:12px">${st.busy ? esc(st.busy) : liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
-  ${docs.some(d => d.live || canSee(d.lv)) ? `<div class="tabs" role="group" aria-label="資料類別" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);margin-top:20px">${['全部', ...DOC_KINDS].map(k => `<button class="${kd === k ? 'on' : ''}" aria-pressed="${kd === k}" data-dkd="${k}">${k === '全部' ? k : k.replace(/資料$/, '')}<small>${inLv.filter(d => k === '全部' || kindOf(d) === k).length} 份</small></button>`).join('')}</div>` : ''}
+  ${docs.some(d => d.live || canSee(d.lv)) ? `<div class="tabs" role="group" aria-label="資料類別" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);margin-top:20px">${['全部', ...DOC_KINDS].map(k => `<button class="${kd === k ? 'on' : ''}" aria-pressed="${kd === k}" data-dkd="${k}">${k === '全部' ? k : k.replace(/資料$/, '')}<small>${inLv.filter(d => k === '全部' || kindOf(d) === k).length} 份</small></button>`).join('')}</div>` : ''}
   <div class="chips" style="padding:14px 20px 0;align-items:center"><span style="font-size:13px;font-weight:700;color:var(--mute)">給誰看</span>${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
   ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div>${DOC_KINDS.map(k => [k, seen.filter(d => d.month === m && kindOf(d) === k)]).filter(([, ds]) => ds.length).map(([k, ds]) => `<h3 class="dockind">${k}</h3><div class="list">${ds.map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div>`).join('')}</section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? docs.length ? '這個分類目前沒有資料。' : '還沒有資料，從上面上傳第一份。' : docs.length ? '這個分類目前沒有資料。' : '這個月還沒有傳達資料。'}</p>`}
   <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
-   ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
+   ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
   <p class="note">${liveDocs() ? '檔案存在區男子部長的雲端硬碟（不公開），只有登入、而且有權限的幹部能在這裡看：「區級以上」只有區級看得到，「地區級以上」所有幹部都看得到。PDF 和圖片可以直接看內容，Word、PPT 請下載或先存成 PDF 再上傳。' : ''}</p><p class="note" style="${liveDocs() ? 'display:none' : ''}">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
 };
 
@@ -1134,6 +1168,9 @@ app.addEventListener('click', e => {
   if (d.ot) { pages.org.st.t = +d.ot; return rerender(); }
   if (d.oz) { const st = pages.org.st; if (d.oz === 'fit') { st.z = 0; st.fit = 1; } else st.z = Math.max(0.3, Math.min(1.4, Math.round(((st.z || 1) + 0.15 * d.oz) * 100) / 100)); return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
+  if (d.pcat) { pages.sokaban.st.cat = d.pcat; return rerender(); }
+  if (t.id === 'planRetry') { plan.err = ''; return rerender(); }
+  if (t.id === 'planPdf') return viewPlanPdf();
   if (t.id === 'dutyAdd') { pages.sokaban.st.edit = { d: '', time: '', ev: '' }; return rerender(); }
   if (d.evfill) { pages.calendar.st.open = d.evfill; return rerender(); }
   if (d.evclose) { pages.calendar.st.open = ''; return rerender(); }
@@ -1359,28 +1396,32 @@ async function renderPdf(url, box) {
     }
   } catch (e) { box.innerHTML = '<p style="padding:24px;text-align:center">這份 PDF 沒辦法在這裡顯示，請按「下載」打開。</p>'; }
 }
+function showDoc(x, id, url, mime, canHl) {
+  const old = document.getElementById('docView'); if (old) old.remove();
+  const pdf = /pdf/.test(mime) || /\.pdf$/i.test(x.name), img = /^image\//.test(mime);
+  const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
+  v.innerHTML = `<div class="dvbox"><div class="dvh"><b>${esc(x.name)}</b><a class="chip" href="${url}" download="${esc(x.name)}" style="display:flex;align-items:center;font-size:14px">下載</a>${pdf ? `<a class="chip" href="${url}" target="_blank" rel="noopener" style="display:flex;align-items:center;font-size:14px">新分頁開</a>` : ''}${pdf && canHl ? `<button class="chip on" data-dhl="${esc(id)}" style="font-size:14px">整理重點</button>` : ''}<button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
+    <div class="dvb">${pdf ? `<div class="dvpages" id="dvPages"><p style="padding:24px;text-align:center">載入中…</p></div>` : img ? `<img src="${url}" alt="${esc(x.name)}">` : `<p style="padding:24px;text-align:center">這種檔案（Word、PPT 等）手機上不能直接預覽，請按「下載」打開。<br>想讓大家直接看，可以先存成 PDF 再上傳。</p>`}</div></div>`;
+  document.body.appendChild(v);
+  if (pdf) renderPdf(url, document.getElementById('dvPages'));
+}
 async function viewDoc(id) {
   const x = (auth.docs || []).find(y => y.id === id); if (!x) return;
-  const show = (url, mime) => {
-    const old = document.getElementById('docView'); if (old) old.remove();
-    const pdf = /pdf/.test(mime) || /\.pdf$/i.test(x.name), img = /^image\//.test(mime);
-    const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
-    v.innerHTML = `<div class="dvbox"><div class="dvh"><b>${esc(x.name)}</b><a class="chip" href="${url}" download="${esc(x.name)}" style="display:flex;align-items:center;font-size:14px">下載</a>${pdf ? `<a class="chip" href="${url}" target="_blank" rel="noopener" style="display:flex;align-items:center;font-size:14px">新分頁開</a>` : ''}${pdf && auth.docAdmin ? `<button class="chip on" data-dhl="${esc(id)}" style="font-size:14px">整理重點</button>` : ''}<button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>
-      <div class="dvb">${pdf ? `<div class="dvpages" id="dvPages"><p style="padding:24px;text-align:center">載入中…</p></div>` : img ? `<img src="${url}" alt="${esc(x.name)}">` : `<p style="padding:24px;text-align:center">這種檔案（Word、PPT 等）手機上不能直接預覽，請按「下載」打開。<br>想讓大家直接看，可以先存成 PDF 再上傳。</p>`}</div></div>`;
-    document.body.appendChild(v);
-    if (pdf) renderPdf(url, document.getElementById('dvPages'));
-  };
   const b = await docBlob(id);
-  if (b) show(b.url, b.mime);
+  if (b) showDoc(x, id, b.url, b.mime, auth.docAdmin);
 }
-async function docBlob(id) {
+async function viewPlanPdf() {
+  const b = await docBlob('plan', { action: 'plan_pdf' });
+  if (b) showDoc({ name: b.name }, 'plan', b.url, b.mime, false);
+}
+async function docBlob(id, req) {
   if (blobs[id] && blobs[id].url) return blobs[id];
   toast('讀取中…');
-  const j = await docApi({ action: 'doc_get', id });
+  const j = await docApi(req || { action: 'doc_get', id });
   if (!j || !j.ok) return null;
   const bin = atob(j.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   const url = URL.createObjectURL(new Blob([u8], { type: j.mime || 'application/octet-stream' }));
-  return (blobs[id] = { url, mime: j.mime || '' });
+  return (blobs[id] = { url, mime: j.mime || '', name: j.name || '' });
 }
 /* ---------- 傳達重點：從 PDF 讀出文字、分段，區級勾選要公開的段落 ---------- */
 // 傳達資料 PDF 文字 → 一段一段（壹、貳…大段，一、二、…小段）
