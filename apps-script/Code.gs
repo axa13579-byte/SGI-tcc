@@ -88,6 +88,8 @@ function handle_(req) {
   // 關懷紀錄只給幹部（職務不是部員／會員，或區級），而且看不到寫自己的紀錄
   const careLead = me.scope === '全區' || (!!me.role && !/部員|會員/.test(me.role));
   const careScope = c => careLead && inScope(c) && !(me.listedName && c.name === me.listedName);
+  if (req.action === 'plan') { const p = planData_(); return p ? { ok: true, plan: p } : { ok: false, error: 'no_plan' }; }
+  if (req.action === 'plan_pdf') return planPdf_();
   if (req.action === 'doc_up') return docUp_(ss, req, me);
   if (req.action === 'doc_get') return docGet_(ss, req, me, careLead);
   if (req.action === 'doc_del') return docDel_(ss, req, me);
@@ -140,7 +142,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() }, ms: Date.now() - t0 };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() }, ms: Date.now() - t0 };
 }
 
 /** 登入後在背景補做的事；座談會表、行事曆如果有重新讀，就把新的一起回給網站 */
@@ -254,6 +256,16 @@ function docGet_(ss, req, me, lead) {
   const bytes = blob.getBytes();
   if (bytes.length > DOC_MAX) return { ok: false, error: 'too_big' };
   return { ok: true, name: d.name, mime: blob.getContentType(), b64: Utilities.base64Encode(bytes) };
+}
+/* ---------- 創價班年度企劃 ----------
+ * 所有登入的人都能看。內容不在公開的 GitHub，只放在這個 Apps Script 專案的兩個檔案：
+ * PlanData.html（企劃內容，JSON）、PlanPdf.html（原始 PDF，base64）。換年度時換掉這兩個檔案再部署。
+ */
+function planFile_(name) { return HtmlService.createTemplateFromFile(name).getRawContent().trim(); }
+function planData_() { try { return JSON.parse(planFile_('PlanData')); } catch (e) { console.warn('讀不到年度企劃：' + e); return null; } }
+function planPdf_() {
+  const p = planData_();
+  try { return { ok: true, name: (p ? p.year : '') + ' 創價班年度企劃.pdf', mime: 'application/pdf', b64: planFile_('PlanPdf') }; } catch (e) { return { ok: false, error: 'no_plan' }; }
 }
 function docDel_(ss, req, me) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
