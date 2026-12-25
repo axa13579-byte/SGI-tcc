@@ -1006,7 +1006,7 @@ async function sendApply(fd) {
 }
 pages.files = () => {
   const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
-  const st = pages.files.st || (pages.files.st = { lv: '全部' });
+  const st = pages.files.st || (pages.files.st = { lv: '全部' }), uf = st.form || {};
   const seen = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || b.at - a.at);
   const months = [...new Set(seen.map(d => d.month))];
   const admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0;
@@ -1014,15 +1014,15 @@ pages.files = () => {
   ${title('BRIEFING', '', '傳達', '事項', '每個月的全國區長會資料和男子部資料，都放在這裡。')}
   ${roleSelect()}
   ${hlCards(0, st.hm)}
-  ${admin ? `<section class="sec"><details class="upwrap"${st.up ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
+  ${admin ? `<section class="sec"><details class="upwrap"${picked.length || st.busy ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
-     <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${thisMonth()}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
-     <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px"><option>全國區長會資料</option><option>男子部資料</option><option>其他</option></select></label></div>
+     <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${esc(uf.month || thisMonth())}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
+     <label style="font-size:14px;font-weight:700">類別<select id="upKind" style="margin-top:4px">${['全國區長會資料', '男子部資料', '其他'].map(k => `<option${uf.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label></div>
     <div style="margin-top:12px;font-size:14px;font-weight:700">給誰看</div>
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${i ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px">${Object.entries(LEVELS).map(([k, v], i) => `<label class="card" style="padding:10px 12px;box-shadow:none;border:1.5px solid #E4E7EC;display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="upLv" value="${k}" ${(uf.lv ? uf.lv === k : !i) ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--b);margin-top:3px"><span><b style="display:block">${k}</b><small style="font-size:12px;color:var(--mute)">${v}</small></span></label>`).join('')}</div>
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
-    <div id="upList" style="font-size:14px;margin-top:8px"></div>
-    <button class="btn" type="submit" style="width:100%;margin-top:12px">${liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
+    <div id="upList" style="font-size:14px;margin-top:8px">${pickedHtml()}</div>
+    <button class="btn" type="submit" id="upBtn"${st.busy ? ' disabled' : ''} style="width:100%;margin-top:12px">${st.busy ? esc(st.busy) : liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
   <div class="chips" style="padding:20px 20px 0">${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
   ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div><div class="list">${seen.filter(d => d.month === m).map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.kind)}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div></section>`).join('')
     : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? '還沒有資料，從上面上傳第一份。' : '這個月還沒有傳達資料。'}</p>`}
@@ -1152,17 +1152,41 @@ app.addEventListener('change', e => {
 let dirtyForm = null;
 app.addEventListener('input', e => {
   const t = e.target;
-  if (t.form) { dirtyForm = t.form; if (t.form.classList.contains('careForm')) keepDraft(t.form); }
+  if (t.form) { dirtyForm = t.form; if (t.form.classList.contains('careForm')) keepDraft(t.form); if (t.form.id === 'upForm') pages.files.st.form = { month: t.form.querySelector('#upMonth').value, kind: t.form.querySelector('#upKind').value, lv: (t.form.querySelector('input[name=upLv]:checked') || {}).value }; }
   if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq' || t.id === 'lq' || t.id === 'aq') {
     const st = t.id === 'aq' ? pages.attend.st : t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : t.id === 'lq' ? pages.logins.st : pages.roster.st; st.q = t.value;
     const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
   }
 });
 let picked = [];
-const listPicked = () => { const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); };
-function showPicked() { const f = document.getElementById('upFile'); picked = f ? [...f.files] : picked; listPicked(); }
-app.addEventListener('dragover', e => { if (e.target.closest('#drop')) e.preventDefault(); });
-app.addEventListener('drop', e => { if (!e.target.closest('#drop')) return; e.preventDefault(); picked = [...e.dataTransfer.files]; const l = document.getElementById('upList'); if (l) l.innerHTML = picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join(''); });
+const pickedHtml = () => picked.map(x => `<div>📄 ${esc(x.name)}（${fmtSize(x.size)}）</div>`).join('');
+const listPicked = () => { const l = document.getElementById('upList'); if (l) l.innerHTML = pickedHtml(); };
+function takeFiles(fs) {
+  if (pages.files.st && pages.files.st.busy) return toast('正在上傳，等這一批好了再加');
+  if (!fs.length) return;
+  picked = fs; listPicked();
+  const w = document.querySelector('.upwrap'); if (w) w.open = true;
+  dirtyForm = document.getElementById('upForm');
+}
+function showPicked() { const f = document.getElementById('upFile'); if (f) takeFiles([...f.files]); }
+// 拖檔案進來：資料頁上放在哪裡都收；其他地方只擋掉，不讓瀏覽器把網站換成那個檔案
+const dragFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+let dragH = 0;
+document.addEventListener('dragover', e => {
+  if (!dragFiles(e)) return;
+  e.preventDefault();
+  const d = document.getElementById('drop'); e.dataTransfer.dropEffect = d ? 'copy' : 'none'; if (!d) return;
+  const w = document.querySelector('.upwrap'); if (w) w.open = true;
+  d.classList.add('over'); clearTimeout(dragH); dragH = setTimeout(() => document.getElementById('drop')?.classList.remove('over'), 400);
+});
+document.addEventListener('drop', e => {
+  if (!dragFiles(e)) return;
+  e.preventDefault();
+  if (!document.getElementById('drop')) return;
+  document.getElementById('drop').classList.remove('over');
+  const fs = [...e.dataTransfer.files];
+  if (fs.length) { const f = document.getElementById('upFile'); if (f && !pages.files.st.busy) f.value = ''; takeFiles(fs); if (!pages.files.st.busy) toast('已選 ' + fs.length + ' 個檔案，按下面的按鈕就會上傳'); }
+});
 app.addEventListener('toggle', e => { const el = e.target; if (el.dataset && el.dataset.earea && pages.encourage.st) { const st = pages.encourage.st; st.ao = st.ao || {}; st.ao[el.dataset.earea] = el.open ? 1 : 0; } if (el.dataset && el.dataset.grp && pages.attend.st) pages.attend.st.open[el.dataset.grp] = el.open ? 1 : 0; }, true);
 /* 示範版：第一次打開時，替最近已辦過的活動放幾筆範例點名，統整表才看得出樣子 */
 if (!LIVE && store.get('recs', null) === null) {
@@ -1255,37 +1279,60 @@ async function saveEvRole(d, ev, fields) {
     pages.calendar.st.open = ''; toast('已存好'); rerender();
   } catch (e) { toast('網路有問題，沒存到'); }
 }
-async function docApi(body) {
+async function docApi(body, ms) {
+  const ac = ms ? new AbortController() : null, h = ms ? setTimeout(() => ac.abort(), ms) : 0;
   try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
+    const r = await fetch(CFG.apiUrl, Object.assign({ method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) }, ac ? { signal: ac.signal } : {}));
     const j = await r.json();
     if (Array.isArray(j.docs)) { auth.docs = j.docs; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.docs = j.docs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
     if (Array.isArray(j.hls)) { auth.hls = j.hls; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.hls = j.hls; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
-    if (!j.ok) toast(j.error === 'no_permission' ? '你沒有這份資料的權限' : j.error === 'too_big' ? '檔案太大（上限 15 MB）' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒成功（' + j.error + '）');
+    if (!j.ok && !ms) toast(j.error === 'no_permission' ? '你沒有這份資料的權限' : j.error === 'too_big' ? '檔案太大（上限 15 MB）' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒成功（' + j.error + '）');
     return j;
-  } catch (e) { toast('網路有問題，請再試一次'); return null; }
+  } catch (e) { if (ms) return { ok: false, error: e && e.name === 'AbortError' ? 'timeout' : 'network' }; toast('網路有問題，請再試一次'); return null; } finally { clearTimeout(h); }
 }
 document.addEventListener('click', e => { const h = e.target.closest && e.target.closest('#docView [data-dhl]'); if (h) return editHl(h.dataset.dhl); if (e.target.id === 'dvClose' || e.target.id === 'docView') { const v = document.getElementById('docView'); if (v) v.remove(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { const v = document.getElementById('docView'); if (v) v.remove(); } });
 const fileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); });
-async function uploadDocs(form) {
+// 沒收到回應不代表沒傳到：重新讀一次清單，看這個檔案是不是其實已經在了（免得重傳變成兩份）
+const UP_WAIT = 90e3; // 等後台回應最久 90 秒，檔案每 1 MB 再多 10 秒
+async function docLanded(before, f, month) {
+  const wait = new Promise(ok => setTimeout(() => ok(null), 45e3));
+  try {
+    const j = await Promise.race([loginCall(auth.tok), wait]);
+    if (!j || !j.ok || !Array.isArray(j.docs)) return false;
+    auth.docs = j.docs;
+    return j.docs.some(d => !before.has(d.id) && d.size === f.size && d.month === month);
+  } catch (e) { return false; }
+}
+const upWhy = e => e === 'timeout' ? '後台太久沒有回應，請過一分鐘重新整理，清單上沒有再傳一次' : e === 'network' ? '網路有問題' : e === 'no_permission' ? '你沒有上傳的權限' : e === 'too_big' ? '超過 15 MB' : e === 'busy' ? '現在很多人在用，請稍後再試' : e === 'bad_file' ? '讀不到這個檔案' : /token|expired/.test(e) ? '登入過期了，請登出再登入一次' : e;
+async function uploadDocs() {
+  const st = pages.files.st;
+  if (st.busy) return;
   const month = document.getElementById('upMonth').value || thisMonth();
   const kind = document.getElementById('upKind').value;
   const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';
-  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
-  const files = picked, failed = []; let n = 0;
-  for (const [i, f] of files.entries()) {
-    if (f.size > 15 * 1024 * 1024) { failed.push([f, '超過 15 MB']); continue; }
-    btn.textContent = '上傳中… ' + (i + 1) + ' / ' + files.length;
-    let j = null, why = '';
-    try { j = await docApi({ action: 'doc_up', month, kind, lv, name: f.name, mime: f.type || 'application/octet-stream', b64: await fileB64(f) }); } catch (e) { why = '讀不到這個檔案'; }
-    if (j && j.ok) { n++; continue; }
-    failed.push([f, why || (!j ? '網路有問題' : j.error === 'no_permission' ? '你沒有上傳的權限' : j.error === 'too_big' ? '超過 15 MB' : j.error === 'busy' ? '現在很多人在用，請稍後再試' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : j.error)]);
-  }
+  const files = picked, failed = []; let n = 0, at = 0, t0 = 0;
+  // 每秒更新一次秒數，看得出來還在跑
+  const show = () => { const s = Math.round((Date.now() - t0) / 1000); st.busy = `上傳中… ${at} / ${files.length}（${s} 秒）${s >= 20 ? '・還在傳，請不要關掉' : ''}`; const b = document.getElementById('upBtn'); if (b) { b.disabled = true; b.textContent = st.busy; } };
+  t0 = Date.now(); at = 1; show();
+  const tick = setInterval(show, 1000);
+  try {
+    for (const [i, f] of files.entries()) {
+      at = i + 1; t0 = Date.now(); show();
+      if (f.size > 15 * 1024 * 1024) { failed.push([f, upWhy('too_big')]); continue; }
+      let b64 = '';
+      try { b64 = await fileB64(f); } catch (e) {}
+      if (!b64) { failed.push([f, f.size ? '讀不到這個檔案' : '檔案是空的，或是資料夾']); continue; }
+      const before = new Set((auth.docs || []).map(d => d.id));
+      const j = await docApi({ action: 'doc_up', month, kind, lv, name: f.name, mime: f.type || 'application/octet-stream', b64 }, UP_WAIT + f.size / 1048576 * 10e3);
+      if (j.ok || /^(timeout|network)$/.test(j.error) && await docLanded(before, f, month)) { n++; continue; }
+      failed.push([f, upWhy(j.error)]);
+    }
+  } finally { clearInterval(tick); st.busy = ''; }
   // 沒傳成功的留在清單裡，修好再按一次就好
-  picked = failed.map(x => x[0]); pages.files.st.up = failed.length > 0; dirtyForm = null;
-  rerender();
-  if (failed.length) { listPicked(); attNote((n ? '已上傳 ' + n + ' 個，' : '') + '有 ' + failed.length + ' 個沒上傳成功：' + failed.map(([f, w]) => f.name + '（' + w + '）').join('、')); }
+  picked = failed.map(x => x[0]); dirtyForm = null; if (!failed.length) st.form = null;
+  if (location.hash === '#files') rerender();
+  if (failed.length) attNote((n ? '已上傳 ' + n + ' 個，' : '') + '有 ' + failed.length + ' 個沒上傳成功：' + failed.map(([f, w]) => f.name + '（' + w + '）').join('、'));
   else toast('已上傳 ' + n + ' 個檔案');
 }
 // PDF 用 pdf.js 畫成圖片，手機也能直接看（不靠瀏覽器內建的 PDF 檢視器）
@@ -1639,7 +1686,7 @@ app.addEventListener('submit', e => {
   if (e.target.id !== 'upForm') return;
   e.preventDefault();
   if (!picked.length) return toast('先選要上傳的檔案');
-  if (liveDocs()) return uploadDocs(e.target);
+  if (liveDocs()) return uploadDocs();
   const month = document.getElementById('upMonth').value || thisMonth();
   const kind = document.getElementById('upKind').value;
   const lv = (document.querySelector('input[name=upLv]:checked') || {}).value || '區級以上';

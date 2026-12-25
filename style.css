@@ -362,3 +362,6 @@ details.ar summary .num{font-size:26px}
 #strip>.sep,#strip>.tri{flex:none}
 @media (max-width:999px){#strip{font-size:clamp(11px,3.3vw,13px);gap:6px}#strip #stripSlogan{flex:none}#stripMode,#strip .sep:has(+#stripMode){display:none}}
 @media (max-width:350px){#strip>.tri{display:none}}
+/* 拖檔案進來時，框亮起來；上傳中按鈕變淡 */
+#drop.over{background:#E7EDFA!important;border-color:var(--b)!important}#drop.over *{pointer-events:none}
+#upBtn:disabled{opacity:.75;cursor:progress}
