@@ -357,3 +357,8 @@ details.ar summary .num{font-size:26px}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
 /* 打開「更多」選單時，先收起提示，免得蓋住按鈕（關掉選單會再出現） */
 @media (max-width:999px){body:has(#nav.open) .attnote{display:none}}
+/* 手機最上面的黑條：只放年度主題和口號，字放不下就縮小；名字首頁和名單頁都有 */
+#strip>span:not(.tri){min-width:0;overflow:hidden;text-overflow:ellipsis}
+#strip>.sep,#strip>.tri{flex:none}
+@media (max-width:999px){#strip{font-size:clamp(11px,3.3vw,13px);gap:6px}#strip #stripSlogan{flex:none}#stripMode,#strip .sep:has(+#stripMode){display:none}}
+@media (max-width:350px){#strip>.tri{display:none}}
