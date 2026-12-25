@@ -115,30 +115,62 @@ function mountBtn() {
   if (!el || !LIVE) return;
   loadGis().then(() => { if (!el.isConnected) return; el.innerHTML = ''; google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', locale: 'zh-TW', width: 260 }); }, () => { el.textContent = '載入 Google 登入失敗，請重新整理'; });
 }
+// 後台一時忙或網路斷：不是登入證的問題，不清掉記住的登入，讓人按「再試一次」
+const BAD_SESS = /^(bad_token|expired|no_token|not_allowed)$/;
+const signErr = (j, remembered) => j.error === 'not_allowed' ? (j.email || '這個帳號') + (remembered ? ' 已經不在登入名單上。如果不對，請用下面的按鈕再登入一次。' : ' 還沒加進登入名單。') : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : j.error === 'same_name' ? '名單裡有跟你同名的人，系統分不出是哪一位，請找區幹部在登入名單幫你填上本部、支部、地區。' : BAD_SESS.test(j.error) ? '登入過期了，請再按一次登入。' : '名單伺服器現在比較忙，請再試一次。';
+const loginCall = async token => (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, defer: 1 }) })).json();
 async function signIn(token, remembered) {
-  auth.state = 'loading'; auth.err = ''; auth.applyFor = null; rerender();
+  auth.state = 'loading'; auth.err = ''; auth.applyFor = null; auth.retry = null; auth.slow = 0; rerender();
+  const slow = setTimeout(() => { auth.slow = 1; const el = document.getElementById('loadMsg'); if (el) el.textContent = '還在讀名單，請再等一下…'; }, 6000);
+  const transient = j => !j.ok && !BAD_SESS.test(j.error) && !/^(bad_scope|same_name|bad_client|bad_issuer|email_not_verified)$/.test(j.error);
   try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token }) });
-    const j = await r.json();
-    if (!j.ok && remembered) { try { localStorage.removeItem('zq_sess'); } catch (e) {} auth.state = 'out'; return rerender(); }
+    let j = null;
+    try { j = await loginCall(token); } catch (e) {}
+    if (!j || transient(j)) { await new Promise(ok => setTimeout(ok, 1500)); j = await loginCall(token); } // 自動再試一次
     if (!j.ok) {
-      auth.state = 'out';
-      if (j.error === 'not_allowed') auth.applyFor = { tok: token, email: j.email, st: j.applied || '' };
-      auth.err = j.error === 'not_allowed' ? `${j.email} 還沒加進登入名單，請找區幹部幫你加。` : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : j.error === 'same_name' ? '名單裡有跟你同名的人，系統分不出是哪一位，請找區幹部在登入名單幫你填上本部、支部、地區。' : '登入失敗（' + j.error + '），請再試一次。';
+      auth.state = 'out'; auth.err = signErr(j, remembered);
+      if (BAD_SESS.test(j.error)) { if (remembered) try { localStorage.removeItem('zq_sess'); } catch (e) {} }
+      else auth.retry = () => signIn(token, remembered);
+      if (j.error === 'not_allowed') { if (!remembered) auth.applyFor = { tok: token, email: j.email, st: j.applied || '' }; window.google?.accounts?.id?.disableAutoSelect(); }
     } else {
       if (j.sess) { token = j.sess; try { localStorage.setItem('zq_sess', j.sess); } catch (e) {} }
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
       applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
+      setTimeout(() => afterLogin(token), 300);
     }
-  } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請稍後再試。'; }
+  } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請確認網路後再試一次。'; auth.retry = () => signIn(token, remembered); }
+  clearTimeout(slow);
   rerender();
+}
+// 畫面出來後，請後台補做記錄登入、備份、同步行事曆；座談會表或行事曆有更新就換上
+async function afterLogin(token) {
+  try {
+    const j = await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, action: 'after' }) })).json();
+    if (!j.ok || !live() || auth.tok !== token) return;
+    let same = true;
+    const upd = (k, f) => { if (j[k] && !j[k].error && JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; same = false; } };
+    upd('meetings', 'meet'); upd('cal', 'cal'); upd('duty', 'duty');
+    if (same) return;
+    applyMeetings(auth.meet);
+    try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.meetings = auth.meet; c.data.cal = auth.cal; c.data.duty = auth.duty; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
+    // 只重畫用得到的頁面，而且沒有表單開著的時候
+    if (/^#?(home|calendar|meetings|sokaban)?$/.test(location.hash) && !app.querySelector('form, input:focus') && !document.getElementById('docView')) rerender();
+  } catch (e) {}
 }
 function signOut() {
   try { sessionStorage.removeItem('zq_live'); localStorage.removeItem('zq_sess'); } catch (e) {}
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   location.reload();
 }
-const gate = () => !LIVE || live() ? '' : `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">登入看你的名單</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${auth.state === 'loading' ? '<p style="margin:0;font-weight:700">登入中…</p>' : '<div id="gbtn" style="min-height:44px"></div>'}${auth.err ? `<p style="margin:10px 0 0;color:var(--r);font-size:14px">${esc(auth.err)}</p>` : ''}${applyBox()}</div>`;
+const inLine = /\bLine\//i.test(navigator.userAgent);
+const gate = () => {
+  if (!LIVE || live()) return '';
+  const a = auth.applyFor;
+  const body = auth.state === 'loading' ? `<p class="loadrow"><i class="spin" aria-hidden="true"></i><span id="loadMsg" role="status">${auth.slow ? '還在讀名單，請再等一下…' : '登入中，正在讀你的名單…'}</span></p>`
+    : inLine ? `<p style="margin:0 0 10px;font-size:14px;font-weight:700">LINE 裡面不能用 Google 登入，請改用手機的瀏覽器打開。</p><a class="btn" style="display:flex;justify-content:center;align-items:center" href="${esc(siteUrl('&t=' + Date.now() + (location.hash || '#home')))}">用瀏覽器打開</a>`
+    : `${auth.err ? `<p role="alert" style="margin:0 0 12px;color:var(--r);font-size:14px;font-weight:700;overflow-wrap:anywhere">${esc(auth.err)}</p>` : ''}${auth.retry ? '<button class="btn" id="signRetry" style="width:100%;margin-bottom:12px">再試一次</button>' : ''}${a ? '<p style="margin:0 0 8px;font-size:14px"><b>選錯帳號了嗎？</b>按這裡換一個 Google 帳號：</p>' : ''}<div id="gbtn" style="min-height:44px"></div>${a && a.st !== '待審' && a.st !== '拒絕' ? '<p style="margin:14px 0 0;font-size:14px">帳號沒錯的話，填下面的申請，區幹部核准後就能進來。</p>' : ''}${applyBox()}`;
+  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">登入看你的名單</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${body}</div>`;
+};
 // 不在登入名單：可以直接送出申請，區級在網站上核准
 const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st === '待審') return '<p style="margin:10px 0 0;font-size:14px;font-weight:700;color:var(--b)">你的申請已經送出，區幹部核准後，再按一次登入就能進來。</p>'; if (a.st === '拒絕') return ''; return `<form id="applyForm" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">申請開通</b>
   <input name="name" required maxlength="20" placeholder="你的姓名（跟學會名單一樣）" aria-label="姓名" class="search" style="margin:0">
@@ -304,7 +336,7 @@ pages.home = () => {
 };
 
 // 一鍵傳到 LINE（手機會打開 LINE 選聊天室；電腦改成複製文字）
-const siteUrl = h => location.origin + location.pathname + h;
+const siteUrl = h => location.origin + location.pathname + '?openExternalBrowser=1' + h; // 在 LINE 點會直接用手機瀏覽器開
 const lineBtn = (text, small) => `<a class="chip line" data-line="${esc(text)}" href="https://line.me/R/share?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="font-size:${small ? 13 : 14}px;padding:0 12px;display:inline-flex;align-items:center;gap:4px;background:#06C755;color:#fff;border-color:#06C755">傳到 LINE</a>`;
 const EV_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
 const evKey = s => String(s || '').replace(/[\s　]/g, '');
@@ -880,7 +912,7 @@ async function checkVer() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
     if (j && j.v && j.v !== window.APP_VER) {
-      const go = () => location.replace(location.pathname + '?v=' + j.v + location.hash);
+      const go = () => location.replace(location.pathname + '?v=' + j.v + (inLine ? '&openExternalBrowser=1' : '') + location.hash);
       const ae = document.activeElement, typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
       const quiet = !typing && !document.getElementById('docView') && !document.getElementById('tour') && !/^#(attend|encourage|approve)/.test(location.hash);
       if (quiet) return go();
@@ -985,11 +1017,25 @@ pages.files = () => {
 
 /* ---------- 路由 ---------- */
 const navMap = { home: 'home', calendar: 'calendar', encourage: 'encourage', roster: 'roster', attend: 'roster', attsum: 'roster', files: 'files' };
+// 還沒登入：只放登入、口號和抽火種，不顯示範例人名、數字和舊活動
+const PAGE_NAMES = { calendar: '行事曆', meetings: '座談會表', encourage: '鼓勵', roster: '名單', attend: '活動點名', attsum: '出席統整表', students: '學生部', sokaban: '創價班', org: '組織層級', files: '傳達事項', trend: '出席趨勢', report: '開會報告', approve: '登入申請', logins: '登入狀況' };
+function guestPage(p) {
+  if (p !== 'home') return `${head('home', '首頁')}${title('SIGN IN', '', PAGE_NAMES[p] || '名單', '', '登入後就看得到。')}${gate()}`;
+  return `<div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div></div>
+  <section class="hero" aria-label="年度主題">
+    <div class="t"><small>${esc(D.settings.year)}・ROAD TO 100</small><div>${esc(D.settings.theme).replace(' ', '<br>')}</div></div>
+    <div class="bt"><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
+  </section>
+  ${gate()}
+  <div class="duo" style="grid-template-columns:minmax(0,1fr)"><a class="tfire" href="#fire"><span class="tf-cards" aria-hidden="true"><i></i><i></i><i></i></span>
+     <span class="tk">DAILY SPARK<b>今日指導</b></span><b>翻開今天的<br>火種</b><span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span><span class="go">抽一張給自己 →</span></a></div>
+  ${inLine ? '' : a2hs()}`;
+}
 function render() {
   const r = (location.hash || '#home').slice(1);
   const p = pages[r] ? r : 'home';
-  app.innerHTML = pages[p]();
-  if (p === 'org') orgAfter();
+  app.innerHTML = LIVE && !live() && p !== 'fire' ? guestPage(p) : pages[p]();
+  if (p === 'org' && (!LIVE || live())) orgAfter();
   mountBtn();
   const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
   document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
@@ -1018,6 +1064,7 @@ app.addEventListener('click', e => {
   if (!t) return;
   const d = t.dataset;
   if (t.id === 'signOut') return signOut();
+  if (t.id === 'signRetry') return auth.retry && auth.retry();
   if (d.calw) { store.set('calW', +d.calw); return rerender(); }
   if (d.f) { pages.meetings.st.f = d.f; pages.meetings.st.open = ''; return rerender(); }
   if (d.open !== undefined) { const s = pages.meetings.st; s.open = s.open === d.open ? '' : d.open; return rerender(); }
