@@ -988,18 +988,18 @@ function dutySafe_() {
  * 行事曆名稱可在「設定」分頁 A 欄「行事曆名稱」改。
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
-/** 網站「活動提醒」：這週一到下週日的行事曆活動，暫存 10 分鐘 */
+/** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
 function calEvents_() {
   const cache = CacheService.getScriptCache();
-  const hit = cache.get('cal_v1');
+  const hit = cache.get('cal_v2');
   if (hit) return JSON.parse(hit);
   const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
   const cal = CalendarApp.getCalendarsByName(name)[0];
   if (!cal) throw new Error('找不到行事曆「' + name + '」');
   const now = new Date();
-  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
-  const end = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 14);
-  const list = cal.getEvents(mon, end).map(e => {
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 32);
+  const list = cal.getEvents(from, end).map(e => {
     const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
     const us = t.indexOf('_');
@@ -1007,8 +1007,8 @@ function calEvents_() {
     const all = e.isAllDayEvent();
     return { d: Utilities.formatDate(e.getStartTime(), TZ, 'yyyy-MM-dd'), s: all ? '' : Utilities.formatDate(e.getStartTime(), TZ, 'HH:mm'), e: all ? '' : Utilities.formatDate(e.getEndTime(), TZ, 'HH:mm'), t: safe_(t, 80), p: safe_(p, 60) };
   });
-  const out = { list: list, at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
-  cache.put('cal_v1', JSON.stringify(out), 600);
+  const out = { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
+  cache.put('cal_v2', JSON.stringify(out), 600);
   return out;
 }
 function calSafe_() { try { return calEvents_(); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
