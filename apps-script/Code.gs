@@ -34,10 +34,11 @@ function doPost(e) {
 }
 
 function handle_(req) {
+  const t0 = Date.now();
   const who = verifyToken_(req.idToken), email = who.email;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const users = readTab_(ss, '登入名單');
-  const idx = users.findIndex(r => pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email);
+  const idx = findUser_(users, email);
   if (idx < 0) {
     if (req.action === 'apply' && !/^s1\./.test(req.idToken)) return applySave_(ss, email, req);
     logDenied_(ss, email);
@@ -79,25 +80,6 @@ function handle_(req) {
     return norm_(p.area) === norm_(me.area) && (!me.br || !p.br || norm_(p.br) === norm_(me.br));
   };
 
-  const now = new Date();
-  const thisM = Utilities.formatDate(now, TZ, 'yyyy-MM');
-  const prevM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 15), TZ, 'yyyy-MM');
-  // 出席趨勢：最近 6 個月（含這個月）每人每月出席次數
-  const trendMonths = [];
-  for (let i = 5; i >= 0; i--) trendMonths.push(Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - i, 15), TZ, 'yyyy-MM'));
-  const att = {}, attMonths = {};
-  readTab_(ss, '出席').forEach(r => {
-    const m = monthOf_(r['月份']);
-    if (m) attMonths[m] = 1;
-    const mi = trendMonths.indexOf(m);
-    if (mi < 0) return;
-    const k = pick_(r, ['姓名']) + '|' + norm_(pick_(r, ['地區']));
-    att[k] = att[k] || { month: 0, prev: 0, h: [0, 0, 0, 0, 0, 0] };
-    const n = Number(pick_(r, ['出席次數', '次數'])) || 0;
-    att[k].h[mi] += n;
-    if (m === thisM) att[k].month += n; else if (m === prevM) att[k].prev += n;
-  });
-
   if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
   if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
   if (req.action === 'duty_save') return dutySave_(req, me);
@@ -114,10 +96,30 @@ function handle_(req) {
   if (req.action === 'admin_logins') return adminLogins_(ss, me);
   if (req.action === 'app_ok' || req.action === 'app_no') return appDecide_(ss, req, me, rows, req.action === 'app_ok');
   if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'after') return afterLogin_(ss, me, inScope, idx);
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
-  markLogin_(ss, idx);
-  try { backupNow(false); } catch (e) {} try { attSummaryMaybe_(ss); } catch (e) {}
+  // 網站新版會帶 defer：先把名單回給他，記錄登入、備份、排總表、同步行事曆等畫面出來後再用 after 補做
+  const quick = !!req.defer;
+  if (!quick) { markLogin_(ss, idx); try { backupNow(false); } catch (e) {} try { attSummaryMaybe_(ss); } catch (e) {} }
+  const now = new Date();
+  const thisM = Utilities.formatDate(now, TZ, 'yyyy-MM');
+  const prevM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 15), TZ, 'yyyy-MM');
+  // 出席趨勢：最近 6 個月（含這個月）每人每月出席次數
+  const trendMonths = [];
+  for (let i = 5; i >= 0; i--) trendMonths.push(Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - i, 15), TZ, 'yyyy-MM'));
+  const att = {}, attMonths = {};
+  tabOnce_(ss, '出席').forEach(r => {
+    const m = monthOf_(r['月份']);
+    if (m) attMonths[m] = 1;
+    const mi = trendMonths.indexOf(m);
+    if (mi < 0) return;
+    const k = pick_(r, ['姓名']) + '|' + norm_(pick_(r, ['地區']));
+    att[k] = att[k] || { month: 0, prev: 0, h: [0, 0, 0, 0, 0, 0] };
+    const n = Number(pick_(r, ['出席次數', '次數'])) || 0;
+    att[k].h[mi] += n;
+    if (m === thisM) att[k].month += n; else if (m === prevM) att[k].prev += n;
+  });
   const people = rows.map(r => {
     const p = {
       name: pick_(r, ['姓名']),
@@ -138,7 +140,44 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope), duty: dutySafe_(), cal: calSafe_(), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() } };
+  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() }, ms: Date.now() - t0 };
+}
+
+/** 登入後在背景補做的事；座談會表、行事曆如果有重新讀，就把新的一起回給網站 */
+function afterLogin_(ss, me, inScope, idx) {
+  try { markLogin_(ss, idx); } catch (e) {}
+  const out = { ok: true };
+  try { if (syncDutyCal_(false) > 0) out.duty = dutyList_(); } catch (e) { console.warn('行事曆同步失敗：' + e); }
+  const m = meetingsFor_(me, inScope); if (made_.meetings) out.meetings = m;
+  const c = calSafe_(); if (made_.cal) out.cal = c;
+  try { attSummaryMaybe_(ss); } catch (e) {}
+  try { backupNow(false); } catch (e) {}
+  return out;
+}
+/** 暫存 6 小時。any＝有舊的就先用（登入要快）；否則超過 ttl 秒就重讀。made_ 記下這次有沒有重讀 */
+const made_ = {};
+function cached_(name, key, ttl, any, make) {
+  const cache = CacheService.getScriptCache();
+  let hit = null;
+  try { hit = JSON.parse(cache.get(key) || 'null'); } catch (e) {}
+  if (hit && hit.v && (any || Date.now() - hit.at < ttl * 1000)) return hit.v;
+  const v = make(); made_[name] = 1;
+  try { cache.put(key, JSON.stringify({ at: Date.now(), v: v }), 21600); } catch (e) {}
+  return v;
+}
+/** 同一次執行裡只讀一次的分頁（程式不會寫的才可以用） */
+const tabs_ = {};
+function tabOnce_(ss, name) { return tabs_[name] || (tabs_[name] = readTab_(ss, name)); }
+
+/* Gmail 不分大小寫、也不看「.」（a.b@gmail.com 和 ab@gmail.com 是同一個信箱）；其他信箱照原樣比 */
+function mailOf_(r) { return pick_(r, ['Gmail', 'gmail', 'Email', 'email', '信箱']).replace(/[\s\u200b-\u200d\ufeff]/g, '').toLowerCase(); }
+function mailKey_(e) {
+  const m = String(e || '').toLowerCase().match(/^([^@]+)@(gmail|googlemail)\.com$/);
+  return m ? m[1].replace(/\./g, '') + '@gmail.com' : String(e || '').toLowerCase();
+}
+function findUser_(users, email) {
+  const i = users.findIndex(r => mailOf_(r) === email);
+  return i >= 0 ? i : users.findIndex(r => mailKey_(mailOf_(r)) === mailKey_(email));
 }
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
@@ -239,7 +278,7 @@ const GOAL_ITEMS = ['個人資料卡', '御本尊', 'My創新', '實動會員數
 function goalsFor_(ss, me, inScope) {
   try {
     const num = v => Number(String(v || '').replace(/[^\d.-]/g, '')) || 0;
-    const rows = readTab_(ss, '地區目標');
+    const rows = tabOnce_(ss, '地區目標');
     let goals = null;
     if (rows.length) {
       const isTotal = r => /合計|總計/.test([r['本部'], r['支部'], r['地區']].join(''));
@@ -600,7 +639,7 @@ function appDecide_(ss, req, me, rows, ok) {
       else { pick = nameCands_(rows, a.name)[Number(req.pick)]; if (!pick) return { ok: false, error: 'bad_request' }; }
       const sh = ss.getSheetByName('登入名單');
       const users = readTab_(ss, '登入名單');
-      if (!users.some(u => pick_(u, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase() === email)) {
+      if (findUser_(users, email) < 0) {
         const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
         const val = { 'Gmail': email, '姓名': pick.name, '職務': pick.role, '範圍': pick.scope, '本部': pick.hq, '支部': pick.br, '地區': pick.area };
         const gi = h.findIndex(x => /^(gmail|email|信箱)$/i.test(x));
@@ -618,14 +657,14 @@ function appDecide_(ss, req, me, rows, ok) {
 function adminLogins_(ss, me) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const users = readTab_(ss, '登入名單').map(u => ({
-    email: pick_(u, ['Gmail', 'gmail', 'Email', 'email', '信箱']).toLowerCase(), name: pick_(u, ['姓名']), role: pick_(u, ['職務']),
+    email: mailOf_(u), name: pick_(u, ['姓名']), role: pick_(u, ['職務']),
     scope: pick_(u, ['範圍', '層級']), unit: [pick_(u, ['本部']), pick_(u, ['支部']), pick_(u, ['地區'])].filter(Boolean).join(' '),
     last: pick_(u, ['最後登入']), n: Number(pick_(u, ['登入次數'])) || 0
   })).filter(u => u.email);
-  const ok = new Set(users.map(u => u.email)), den = {};
+  const ok = new Set(users.map(u => mailKey_(u.email))), den = {};
   readTab_(ss, '未開通登入').forEach(r => {
     const e = pick_(r, ['Gmail']).toLowerCase(), t = pick_(r, ['時間']);
-    if (!e || ok.has(e)) return;
+    if (!e || ok.has(mailKey_(e))) return;
     den[e] = den[e] || { email: e, n: 0, last: '' }; den[e].n++; if (t > den[e].last) den[e].last = t;
   });
   const apps = {}; try { appRows_(ss).forEach(a => { apps[a.email] = a.st; }); } catch (e) {}
@@ -649,8 +688,8 @@ function changedOn_(key, rows) {
 }
 function freshness_(ss, rows) {
   let att = '';
-  try { readTab_(ss, '出席').forEach(r => { const m = monthOf_(r['月份']); if (m && m > att) att = m; }); } catch (e) {}
-  const goals = readTab_(ss, '地區目標');
+  try { tabOnce_(ss, '出席').forEach(r => { const m = monthOf_(r['月份']); if (m && m > att) att = m; }); } catch (e) {}
+  const goals = tabOnce_(ss, '地區目標');
   return { roster: rows.length ? changedOn_('roster', rows) : '', att: att, goals: goals.length ? changedOn_('goals', goals) : '' };
 }
 
@@ -694,10 +733,14 @@ function backupNow(weekly) {
  * 座談會試算表的網址放在這份試算表的「設定」分頁：A 欄「座談會試算表」、B 欄貼網址。
  * （網址不寫在程式裡，因為程式放在公開的 GitHub 上。）
  */
-function setting_(key) {
+let setRows_ = null; // 同一次執行只讀一次「設定」分頁
+function settingRows_() {
+  if (setRows_) return setRows_;
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定');
-  if (!sh || sh.getLastRow() < 1) return '';
-  const row = sh.getRange(1, 1, sh.getLastRow(), 2).getDisplayValues().find(r => String(r[0]).trim() === key);
+  return (setRows_ = !sh || sh.getLastRow() < 1 ? [] : sh.getRange(1, 1, sh.getLastRow(), 2).getDisplayValues());
+}
+function setting_(key) {
+  const row = settingRows_().find(r => String(r[0]).trim() === key);
   return row ? String(row[1]).trim() : '';
 }
 // 網站顯示用的設定（年度主題、口號、雲端資料夾連結），在「設定」分頁改，登入後網站就換新
@@ -707,8 +750,8 @@ function siteSettings_() {
   try {
     SITE_SETTINGS.forEach(([k, f]) => { const v = setting_(k); if (v) o[f] = f === 'drive' ? (/^https:\/\/(drive|docs)\.google\.com\//.test(v) ? v : '') : v.slice(0, 60); });
     // 「設定」分頁還沒有這幾列就自動補上（第一次），之後直接在 B 欄改
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定');
-    if (sh) { const keys = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getDisplayValues().map(x => String(x[0]).trim()); SITE_SETTINGS.forEach(([k, , d]) => { if (keys.indexOf(k) < 0) sh.appendRow([k, d]); }); }
+    const keys = settingRows_().map(x => String(x[0]).trim()), miss = SITE_SETTINGS.filter(([k]) => keys.indexOf(k) < 0);
+    if (miss.length) { const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定'); if (sh) miss.forEach(([k, , d]) => sh.appendRow([k, d])); }
   } catch (e) {}
   return o;
 }
@@ -717,13 +760,10 @@ function sheetId_(urlOrId) {
   return m ? m[1] : '';
 }
 
-function meetingsFor_(me, inScope) {
+function meetingsFor_(me, inScope, any) {
   let all;
   try {
-    const cache = CacheService.getScriptCache();
-    const hit = cache.get('meetings_v3');
-    if (hit) all = JSON.parse(hit);
-    else { all = readMeetings_(); try { cache.put('meetings_v3', JSON.stringify(all), 300); } catch (e) {} }
+    all = cached_('meetings', 'meetings_v4', 300, any, readMeetings_);
   } catch (e) {
     return { error: String(e && e.message || e), list: [] };
   }
@@ -989,10 +1029,8 @@ function dutySafe_() {
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
 /** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
-function calEvents_() {
-  const cache = CacheService.getScriptCache();
-  const hit = cache.get('cal_v2');
-  if (hit) return JSON.parse(hit);
+function calEvents_(any) { return cached_('cal', 'cal_v3_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), 600, any, readCal_); }
+function readCal_() {
   const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
   const cal = CalendarApp.getCalendarsByName(name)[0];
   if (!cal) throw new Error('找不到行事曆「' + name + '」');
@@ -1007,11 +1045,9 @@ function calEvents_() {
     const all = e.isAllDayEvent();
     return { d: Utilities.formatDate(e.getStartTime(), TZ, 'yyyy-MM-dd'), s: all ? '' : Utilities.formatDate(e.getStartTime(), TZ, 'HH:mm'), e: all ? '' : Utilities.formatDate(e.getEndTime(), TZ, 'HH:mm'), t: safe_(t, 80), p: safe_(p, 60) };
   });
-  const out = { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
-  cache.put('cal_v2', JSON.stringify(out), 600);
-  return out;
+  return { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
 }
-function calSafe_() { try { return calEvents_(); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function calSafe_(any) { try { return calEvents_(any); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 /** 集合時間：活動開始前 30 分鐘；總會提前 1 小時 30 分 */
 function gatherOf_(time, ev) {
   const m = String(time || '').match(/^\s*(\d{1,2})[:：](\d{2})/);
