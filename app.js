@@ -767,7 +767,7 @@ pages.attsum = () => {
   const nm = {}; evm.forEach(l => { const k = l[0].d + l[0].ev; nm[k] = (nm[k] || 0) + 1; });
   const evs = [...evm.values()].map(rr => { const r = rr[0]; return { rr, k: r.d + ' ' + (r.s || ''), t: mdS(r.d) + ' ' + (r.s && nm[r.d + r.ev] > 1 ? r.s + ' ' : '') + r.ev + (r.q ? '（舊紀錄待核對）' : '') }; }).sort((a, b) => b.k.localeCompare(a.k)); // 最新的排最前面
   const recA = r => { const w = who.get(recP(r)); return w ? w.a : ar.find(x => !x.staff && r.area && strip(x.name) === strip(r.area)); };
-  const hqOfRec = r => { const a = recA(r); return a ? (a.staff ? '區級' : a.hq) : '其他'; };
+  const hqOfRec = r => { const a = recA(r); return a ? (a.staff === 1 || !a.hq ? '區級' : a.hq) : '其他'; };
   const lost = rs.filter(r => r.x || !who.has(recP(r))).length;
   const total = sum(ar);
   st.csv = [['日期', '開始時間', '活動', '姓名', '本部', '支部', '地區', '組', '場次ID'], ...rs.map(r => { const a = recA(r) || {}, w = who.get(recP(r)); return [r.d, r.s || '', r.ev, r.name, a.hq || '', a.br || '', r.area, w ? w.p.group : '', r.eid || '']; })];
@@ -784,8 +784,8 @@ pages.attsum = () => {
   <section class="sec"><div class="sechead"><h2>各地區・${esc(ym.replace('-', '.'))}</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">地區</th><th scope="col">人數</th><th scope="col">有出席</th><th scope="col">出席率</th><th scope="col">人次</th></tr></thead><tbody>
    ${hqs.map(h => { const inH = ar.filter(a => (a.staff ? '區級' : a.hq) === h); return inH.map(a => tr(esc(aName(a.name)), rowOf(a))).join('') + (h === '區級' ? '' : tr(esc(h) + ' 小計', sum(inH), 'sub')); }).join('')}
    ${tr('全區合計', total, 'tot')}</tbody></table></div></section>
-  <section class="sec"><div class="sechead"><h2>各場活動</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">活動</th>${hqs.filter(h => h !== '區級').map(h => `<th scope="col">${esc(h.replace('本部', ''))}</th>`).join('')}<th scope="col">合計</th></tr></thead><tbody>
-   ${evs.map(({ rr, t }) => `<tr><th scope="row">${esc(t)}</th>${hqs.filter(h => h !== '區級').map(h => `<td>${rr.filter(r => hqOfRec(r) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
+  <section class="sec"><div class="sechead"><h2>各場活動</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">活動</th>${hqs.map(h => `<th scope="col">${esc(h.replace('本部', ''))}</th>`).join('')}<th scope="col">合計</th></tr></thead><tbody>
+   ${evs.map(({ rr, t }) => `<tr><th scope="row">${esc(t)}</th>${hqs.map(h => `<td>${rr.filter(r => hqOfRec(r) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
   <section class="sec"><div class="sechead"><h2>誰出席了什麼</h2></div>
    <div class="chips" style="padding:0 0 10px">${[['ev', '按活動看'], ['p', '按人看']].map(([k, t]) => `<button class="chip ${(st.v || 'ev') === k ? 'on' : ''}" data-sv="${k}">${t}</button>`).join('')}</div>
    ${!rs.length ? '<p class="card" style="color:var(--mute)">這個月還沒有點名紀錄。</p>' : (st.v || 'ev') === 'ev' ? evs.map(({ rr, t }) => { const by = {}; rr.forEach(r => { const g = aName(strip(r.area) || '幹部'); (by[g] = by[g] || []).push(r.name); }); return `<details class="card who"><summary><b>${esc(t)}</b><span class="tag b">${rr.length} 人</span></summary>${Object.entries(by).map(([g, ns]) => `<div class="whog"><small>${esc(g)}・${ns.length}</small><div>${ns.map(esc).join('、')}</div></div>`).join('')}</details>`; }).join('')

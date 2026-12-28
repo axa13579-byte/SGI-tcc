@@ -220,6 +220,7 @@ function cols_(sh, names, make) {
   const h = sh.getRange(1, 1, 1, last).getDisplayValues()[0].map(x => String(x).trim());
   const miss = names.filter(n => h.indexOf(n) < 0);
   if (miss.length && make) {
+    if (sh.getLastRow() > 1) preBackup_(sh);
     const need = last + miss.length - sh.getMaxColumns();
     if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
     sh.getRange(1, last + 1, sh.getMaxRows(), miss.length).setNumberFormat('@');
@@ -229,6 +230,14 @@ function cols_(sh, names, make) {
   names.forEach(n => { out[n] = h.indexOf(n) + 1; });
   return out;
 }
+/** 第一次替舊分頁加欄位之前，先備份整份試算表（只做一次）；雲端硬碟備份不了，就在試算表裡複製那個分頁；都不行就不加 */
+function preBackup_(sh) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('v2_backup')) return;
+  const name = backupNow();
+  if (name) { props.setProperty('v2_backup', name); return; }
+  sh.copyTo(sh.getParent()).setName('備份 ' + sh.getName() + ' ' + Utilities.formatDate(new Date(), TZ, 'MMdd HHmmss')).hideSheet();
+}
 function tabMake_(ss, name, head) {
   let sh = ss.getSheetByName(name);
   if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, sh.getMaxRows(), head.length).setNumberFormat('@'); sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#475467').setFontColor('#ffffff'); sh.setFrozenRows(1); }
@@ -237,6 +246,7 @@ function tabMake_(ss, name, head) {
 /** 拿整支程式共用的鎖（拿不到回傳 null）。holding_ 記住這次執行是不是已經拿著，裡面的函式就不會重複拿、提早放 */
 let holding_ = false;
 function lock_(ms) {
+  if (holding_) return { releaseLock: () => {} }; // 外層已經拿著，由外層放
   const l = LockService.getScriptLock();
   if (!l.tryLock(ms)) return null;
   holding_ = true;
