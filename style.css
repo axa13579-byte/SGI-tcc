@@ -366,3 +366,59 @@ details.ar summary .num{font-size:26px}
 #drop.over{background:#E7EDFA!important;border-color:var(--b)!important}#drop.over *{pointer-events:none}
 #upBtn:disabled{opacity:.75;cursor:progress}
 .dockind{margin:14px 0 8px;font-size:15px;font-weight:900;color:var(--mute)}
+/* 還沒登入的首頁：照片高度跟著手機螢幕縮，登入按鈕一定在第一個畫面、不被底部選單蓋住 */
+@media (max-width:999px){
+  .hero.guest{height:max(150px,min(104vw,430px,calc(100vh - 372px)));height:max(150px,min(104vw,430px,calc(100svh - 372px)))}
+  .guest .hhead{padding:10px 20px 8px}
+}
+@media (max-width:999px) and (max-height:700px){
+  .hero.guest .t{top:12px}.hero.guest .t div{font-size:19px}.hero.guest .bt{bottom:12px}.hero.guest .bt h1{font-size:38px}.hero.guest .bt .sl{font-size:16px;margin-top:0}
+  .guest .card.login{margin-top:12px!important}
+}
+@media (max-width:999px) and (max-height:600px){.hero.guest .t small,.hero.guest .bt h1{display:none}}
+/* 首頁：活動狀態、鼓勵對象 */
+.nextmore{margin:8px 16px 0;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 14px rgba(16,24,40,.05)}
+.nextmore a{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;font-size:14px;color:var(--ink);line-height:1.4}
+.nextmore a+a{border-top:1px solid #EEF0F4}.nextmore a span:not(.tag){flex:1}.nextmore a b{color:var(--b);white-space:nowrap;font-size:13px}.nextmore .tag{flex:none}
+.duo .tcare{border-radius:22px;color:#fff;min-height:200px;display:flex;flex-direction:column;gap:6px;padding:18px;position:relative;overflow:hidden;box-shadow:0 12px 28px rgba(16,24,40,.14)}
+.duo .tcare .tc-go{min-height:44px;padding:0;box-shadow:none;border-radius:0;overflow:visible;flex-direction:row;align-items:flex-end;justify-content:flex-start;background:none}
+.duo .tcare .tc-go::after{content:'';position:absolute;inset:0 -200px 0 -40px}
+.tc-p{border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:10px;min-height:36px;padding:2px 10px;margin:3px 0;font-size:14px;font-weight:700;position:relative;z-index:2}
+@media (max-width:520px){.duo .tcare{padding:14px;min-height:210px}}
+@media (min-width:1000px){.duo .tcare{min-height:220px;padding:22px}.nextmore{margin-left:0;margin-right:0}}
+/* 點名儲存狀態 */
+.attst{display:flex;align-items:center;gap:8px;margin:12px 20px 0;padding:6px 8px 6px 14px;border-radius:16px;border:1.5px solid #ABDFC1;background:#ECFDF3;color:var(--ink)}
+.attst-m{flex:1;display:flex;align-items:center;gap:8px;min-height:44px;border:0;background:none;padding:0;text-align:left;color:inherit;font-size:15px}
+.attst-m:disabled{cursor:default;opacity:1;color:inherit}
+.attst-m small{display:block;font-size:12px;color:var(--mute)}
+.attst-l{flex:none;min-height:44px;border:0;background:rgba(255,255,255,.75);border-radius:12px;padding:0 12px;font-size:13px;font-weight:700;color:var(--b)}
+.attst.y{background:#FFF9E3;border-color:#FFE08A}.attst.o{background:#FFF1E3;border-color:#F7B27A}.attst.r{background:#FDE7EA;border-color:#F0A3AE}
+#attInline{position:sticky;top:8px;z-index:6}
+.attst.float{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;margin:0;width:min(456px,calc(100% - 24px));z-index:18;box-shadow:0 10px 26px rgba(16,24,40,.22)}
+body:has(#attFloat) #app{padding-bottom:160px}
+.attrow{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #EEF0F4;font-size:15px}
+.attrow small{font-size:12px;color:var(--mute)}.attrow>span:first-child small{display:block}
+@media (min-width:1000px){.attst{margin-left:0;margin-right:0}#attInline{top:48px}.attst.float{left:calc(50% + 120px);bottom:16px}}
+@media print{.attst,.syncbar{display:none!important}}
+/* 日曆同步時間 */
+.syncbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 20px 0;font-size:13px;color:var(--mute)}
+.syncbar .chip{flex:none}
+@media (min-width:1000px){.syncbar{margin-left:0;margin-right:0}}
+.mymeet+.mymeet{border-top:1px solid rgba(255,255,255,.25);margin-top:10px;padding-top:8px}
+/* 關懷約定 */
+.remline{color:var(--b)!important;font-weight:700}.remline.late{color:var(--r)!important}
+.rembox{background:#E7EDFA;border-radius:14px;padding:10px 12px;margin-bottom:10px;font-size:14px}.rembox.late{background:#FDE7EA}
+.rembox small{display:block;color:var(--mute);font-size:12px}
+.rembtn,.remForm{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}.rembtn .chip,.remForm .chip,.remForm .btn{padding:0 14px;font-size:14px}
+.remForm select,.remForm input{flex:1 1 150px;width:auto;min-height:44px;border-radius:12px;border:1.5px solid #D0D5DD;padding:0 10px;font:inherit;font-size:16px;background:#fff}
+.donebox{display:flex;gap:10px;align-items:flex-start;font-size:14px;min-height:44px}.donebox input{width:22px;height:22px;flex:none;accent-color:var(--b)}.donebox small{display:block;color:var(--mute);font-size:12px}
+.carelegend{margin:10px 20px 0;font-size:13px;color:var(--mute);line-height:1.6}
+.datawarn{margin:12px 20px 0;background:#FFF4D1;font-size:14px;padding:12px 14px;line-height:1.6}
+.sec .datawarn{margin-left:0;margin-right:0}
+@media (min-width:1000px){.carelegend,.datawarn{margin-left:0;margin-right:0}}
+/* 每月資料狀態、資料核對 */
+.mstat>div{display:flex;gap:10px;align-items:baseline;padding:8px 0;font-size:14px}.mstat>div+div{border-top:1px solid #EEF0F4}
+.mstat b{flex:none;min-width:42px}.mstat small{display:block;color:var(--mute);font-size:12px}
+.trow .ck{font-size:11px;color:var(--dy);font-weight:700}
+.ckForm{display:grid;gap:8px;font-size:15px}.ckForm small{color:var(--mute);font-size:13px}
+.ckopt{display:flex;gap:10px;align-items:center;min-height:44px}.ckopt input{width:22px;height:22px;flex:none;accent-color:var(--b)}

@@ -14,6 +14,10 @@
  *   出席：    姓名｜地區｜月份（2026-11）｜出席次數      ← 學會系統匯出的月統計，可以先空著
  *   出席紀錄：日期｜活動｜姓名｜本部｜支部｜地區｜登記人｜登記時間
  *             ← 網站上每場活動打勾就會自動寫進來，一人一場一列；取消打勾會刪掉那一列
+ *
+ * 程式自己管理的分頁（不要手動改 ID 欄）：
+ *   人員識別碼：每位夥伴一個固定的人員ID，換組、換地區、改名、名單重新匯入都不變（有會員編號就用會員編號認人）
+ *   場次：      每場活動一個固定的場次ID，改名、改地點、改時間都不變；「指定本部」欄可以手動填，蓋過自動判斷
  */
 
 // 把 Google Cloud 建立的「OAuth 用戶端 ID」貼在這裡（結尾是 .apps.googleusercontent.com）
@@ -47,57 +51,36 @@ function handle_(req) {
   const u = users[idx];
   const rows = readTab_(ss, '名單');
 
-  const me = {
-    email: email,
-    name: pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '') || safe_(who.name),
-    role: pick_(u, ['職務']),
-    scope: pick_(u, ['範圍', '層級']).replace(/^區$/, '全區'),
-    hq: pick_(u, ['本部']),
-    br: pick_(u, ['支部']),
-    area: pick_(u, ['地區'])
-  };
-  // 只用你在登入名單上親手填的姓名去對名單；Google 帳號名字可以被本人改，不能拿來決定範圍
-  const sheetName = pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '');
-  me.listedName = sheetName;
-  if (!me.role && !me.hq && !me.br && !me.area && sheetName) {
-    // 名單裡同名的人不只一位時，不知道是哪一位，先擋下來（請在登入名單填本部／支部／地區）
-    const ms = rows.filter(r => pick_(r, ['姓名']) === sheetName);
-    if (ms.length > 1) return { ok: false, error: 'same_name', email: email };
-    const m = ms[0];
-    if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
-  }
-  if (!me.scope) me.scope = me.area ? '地區' : me.br ? '支部' : me.hq ? '本部' : '全區';
-  if (me.scope === '全區' && !pick_(u, ['範圍', '層級']) && !me.role) return { ok: false, error: 'bad_scope', email: email };
-  const LV = { '全區': 0, '本部': 1, '支部': 2, '地區': 3 };
-  if (!(me.scope in LV)) return { ok: false, error: 'bad_scope', email: email };
-  const need = [null, 'hq', 'br', 'area'][LV[me.scope]];
-  if (need && !me[need]) return { ok: false, error: 'bad_scope', email: email };
+  const R = roster_(ss, rows);
+  const got = meOf_(u, email, who.name, rows);
+  if (got.error) return { ok: false, error: got.error, email: email };
+  const me = got.me, inScope = scopeFn_(me), px = pindex_(R);
+  const mine = me.listedName ? who_(px, { name: me.listedName, hq: me.hq, br: me.br, area: me.area }).p : null;
+  me.pid = mine ? mine.id : '';
 
-  const inScope = p => {
-    if (me.scope === '全區') return true;
-    if (me.scope === '本部') return norm_(p.hq) === norm_(me.hq);
-    if (me.scope === '支部') return norm_(p.br) === norm_(me.br) && (!me.hq || !p.hq || norm_(p.hq) === norm_(me.hq));
-    return norm_(p.area) === norm_(me.area) && (!me.br || !p.br || norm_(p.br) === norm_(me.br));
-  };
-
-  if (req.action === 'checkin') return checkin_(ss, req, me, rows, inScope);
-  if (req.action === 'recs') return { ok: true, me: me, recs: readRecs_(ss, inScope) };
-  if (req.action === 'duty_save') return dutySave_(req, me);
+  if (req.action === 'checkin') return checkin_(ss, req, me, px, inScope);
+  if (req.action === 'recs') { const at = Date.now(); return { ok: true, me: me, at: at, recs: readRecs_(ss, inScope, px) }; }
+  if (req.action === 'ev_add') return evAdd_(ss, req, me, inScope);
+  if (req.action === 'duty_save') return dutySave_(ss, req, me);
   if (req.action === 'meet_role') return meetRole_(ss, req, me, inScope);
   if (req.action === 'ev_role') return evRoleSave_(ss, req, me);
   // 關懷紀錄只給幹部（職務不是部員／會員，或區級），而且看不到寫自己的紀錄
   const careLead = me.scope === '全區' || (!!me.role && !/部員|會員/.test(me.role));
-  const careScope = c => careLead && inScope(c) && !(me.listedName && c.name === me.listedName);
+  const careScope = c => careLead && inScope(c) && !(me.pid && c.pid ? c.pid === me.pid : me.listedName && c.name === me.listedName);
+  if (req.action === 'sync') return syncAll_(ss, req, me, inScope, px, careLead ? careScope : null);
   if (req.action === 'plan') { const p = planData_(); return p ? { ok: true, plan: p } : { ok: false, error: 'no_plan' }; }
   if (req.action === 'plan_pdf') return planPdf_();
   if (req.action === 'doc_up') return docUp_(ss, req, me);
   if (req.action === 'doc_get') return docGet_(ss, req, me, careLead);
   if (req.action === 'doc_del') return docDel_(ss, req, me);
   if (req.action === 'hl_save') return hlSave_(ss, req, me);
-  if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, rows, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'care_add') return careLead ? careAdd_(ss, req, me, px, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'care_rem') return careLead ? careRem_(ss, req, me, px, careScope, rows) : { ok: false, error: 'no_permission' };
+  if (req.action === 'care_to') return careLead ? careTo_(ss, req, me, px, careScope, rows) : { ok: false, error: 'no_permission' };
+  if (/^(check|check_fix|ids_fill)$/.test(req.action || '')) return canApprove_(me) ? { check: check_, check_fix: checkFix_, ids_fill: idsFill_ }[req.action](ss, req, me, px, rows) : { ok: false, error: 'no_permission' };
   if (req.action === 'admin_logins') return adminLogins_(ss, me);
   if (req.action === 'app_ok' || req.action === 'app_no') return appDecide_(ss, req, me, rows, req.action === 'app_ok');
-  if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, careScope) : { ok: false, error: 'no_permission' };
+  if (req.action === 'care_del') return careLead ? careDel_(ss, req, me, px, careScope) : { ok: false, error: 'no_permission' };
   if (req.action === 'after') return afterLogin_(ss, me, inScope, idx);
   if (req.action && req.action !== 'login') return { ok: false, error: 'unknown_action' };
 
@@ -110,20 +93,21 @@ function handle_(req) {
   // 出席趨勢：最近 6 個月（含這個月）每人每月出席次數
   const trendMonths = [];
   for (let i = 5; i >= 0; i--) trendMonths.push(Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - i, 15), TZ, 'yyyy-MM'));
-  const att = {}, attMonths = {};
-  tabOnce_(ss, '出席').forEach(r => {
-    const m = monthOf_(r['月份']);
-    if (m) attMonths[m] = 1;
-    const mi = trendMonths.indexOf(m);
-    if (mi < 0) return;
-    const k = pick_(r, ['姓名']) + '|' + norm_(pick_(r, ['地區']));
-    att[k] = att[k] || { month: 0, prev: 0, h: [0, 0, 0, 0, 0, 0] };
-    const n = Number(pick_(r, ['出席次數', '次數'])) || 0;
-    att[k].h[mi] += n;
-    if (m === thisM) att[k].month += n; else if (m === prevM) att[k].prev += n;
+  // 出席匯入檔沒有會員編號時，用姓名＋單位（同名再看組別）對人；分不出是哪一位的不算給任何人，列進「資料核對」
+  const att = {};
+  const imp = importRows_(ss, px);
+  imp.forEach(r => {
+    const mi = trendMonths.indexOf(r.m);
+    if (mi < 0 || !r.pid) return;
+    const a = att[r.pid] = att[r.pid] || { month: 0, prev: 0, h: [0, 0, 0, 0, 0, 0] };
+    a.h[mi] += r.n;
+    if (r.m === thisM) a.month += r.n; else if (r.m === prevM) a.prev += r.n;
   });
-  const people = rows.map(r => {
+  const recAt = Date.now(), allRecs = recRows_(ss, px);
+  const months = monthInfo_(trendMonths, thisM, imp, allRecs, rows);
+  const people = rows.map((r, i) => {
     const p = {
+      id: R[i].id,
       name: pick_(r, ['姓名']),
       role: pick_(r, ['職務']) || '部員',
       hq: pick_(r, ['本部']),
@@ -135,14 +119,14 @@ function handle_(req) {
       tel: careLead ? phone_(pick_(r, ['電話', '手機'])) : '',
       age: pick_(r, ['年齡'])
     };
-    const a = att[p.name + '|' + norm_(p.area)] || {};
+    const a = att[p.id] || {};
     p.month = a.month || 0;
     p.prev = a.prev || 0;
     if (a.h && a.h.some(Boolean)) p.h = a.h;
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, me: me, people: people, month: thisM, recs: readRecs_(ss, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: Object.keys(attMonths).filter(m => trendMonths.indexOf(m) >= 0).sort() }, ms: Date.now() - t0 };
+  return { ok: true, v: 2, me: me, people: people, month: thisM, at: recAt, recs: wireRecs_(allRecs, inScope), evx: ownEvents_(ss, me, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope, px, me) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: months.filter(x => x.n).map(x => x.m), info: months }, ms: Date.now() - t0 };
 }
 
 /** 登入後在背景補做的事；座談會表、行事曆如果有重新讀，就把新的一起回給網站 */
@@ -151,7 +135,7 @@ function afterLogin_(ss, me, inScope, idx) {
   const out = { ok: true };
   try { if (syncDutyCal_(false) > 0) out.duty = dutyList_(); } catch (e) { console.warn('行事曆同步失敗：' + e); }
   const m = meetingsFor_(me, inScope); if (made_.meetings) out.meetings = m;
-  const c = calSafe_(); if (made_.cal) out.cal = c;
+  const c = calSafe_(); if (made_.cal || c.stale) out.cal = c;
   try { attSummaryMaybe_(ss); } catch (e) {}
   try { backupNow(false); } catch (e) {}
   return out;
@@ -163,7 +147,10 @@ function cached_(name, key, ttl, any, make) {
   let hit = null;
   try { hit = JSON.parse(cache.get(key) || 'null'); } catch (e) {}
   if (hit && hit.v && (any || Date.now() - hit.at < ttl * 1000)) return hit.v;
-  const v = make(); made_[name] = 1;
+  let v;
+  // 重讀失敗：有舊的就先給舊的，並註明是舊資料，網站會提示
+  try { v = make(); } catch (e) { if (hit && hit.v) return Object.assign({}, hit.v, { stale: String(e && e.message || e).slice(0, 80) }); throw e; }
+  made_[name] = 1;
   try { cache.put(key, JSON.stringify({ at: Date.now(), v: v }), 21600); } catch (e) {}
   return v;
 }
@@ -184,13 +171,415 @@ function findUser_(users, email) {
 
 const REC_HEAD = ['日期', '活動', '姓名', '本部', '支部', '地區', '登記人', '登記時間'];
 
-/** 讀「出席紀錄」裡最近 6 個月、在這個人範圍內的紀錄 */
-function readRecs_(ss, inScope) {
+/* ---------- 登入的人是誰、看得到哪裡 ---------- */
+function meOf_(u, email, gname, rows) {
+  const me = {
+    email: email,
+    name: pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '') || safe_(gname),
+    role: pick_(u, ['職務']),
+    scope: pick_(u, ['範圍', '層級']).replace(/^區$/, '全區'),
+    hq: pick_(u, ['本部']),
+    br: pick_(u, ['支部']),
+    area: pick_(u, ['地區'])
+  };
+  // 只用你在登入名單上親手填的姓名去對名單；Google 帳號名字可以被本人改，不能拿來決定範圍
+  const sheetName = pick_(u, ['姓名']).replace(/^[（(]?你的名字[)）]?$/, '');
+  me.listedName = sheetName;
+  if (!me.role && !me.hq && !me.br && !me.area && sheetName) {
+    // 名單裡同名的人不只一位時，不知道是哪一位，先擋下來（請在登入名單填本部／支部／地區）
+    const ms = rows.filter(r => pick_(r, ['姓名']) === sheetName);
+    if (ms.length > 1) return { error: 'same_name' };
+    const m = ms[0];
+    if (m) { me.role = pick_(m, ['職務']); me.hq = pick_(m, ['本部']); me.br = pick_(m, ['支部']); me.area = pick_(m, ['地區']); }
+  }
+  if (!me.scope) me.scope = me.area ? '地區' : me.br ? '支部' : me.hq ? '本部' : '全區';
+  if (me.scope === '全區' && !pick_(u, ['範圍', '層級']) && !me.role) return { error: 'bad_scope' };
+  const LV = { '全區': 0, '本部': 1, '支部': 2, '地區': 3 };
+  if (!(me.scope in LV)) return { error: 'bad_scope' };
+  const need = [null, 'hq', 'br', 'area'][LV[me.scope]];
+  if (need && !me[need]) return { error: 'bad_scope' };
+  return { me: me };
+}
+function scopeFn_(me) {
+  return p => {
+    if (me.scope === '全區') return true;
+    if (me.scope === '本部') return norm_(p.hq) === norm_(me.hq);
+    if (me.scope === '支部') return norm_(p.br) === norm_(me.br) && (!me.hq || !p.hq || norm_(p.hq) === norm_(me.hq));
+    return norm_(p.area) === norm_(me.area) && (!me.br || !p.br || norm_(p.br) === norm_(me.br));
+  };
+}
+
+/* ---------- 共用小工具 ---------- */
+function hash_(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(s), Utilities.Charset.UTF_8).slice(0, 6).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''); }
+function evN_(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+function newId_(pre) { return pre + Utilities.getUuid().replace(/-/g, '').slice(0, 10); }
+function now_(f) { return Utilities.formatDate(new Date(), TZ, f || 'yyyy-MM-dd HH:mm'); }
+/** 分頁裡這幾欄在第幾欄（1 起算）。make：沒有的就加在最右邊，原本的欄位和公式都不動 */
+function cols_(sh, names, make) {
+  const last = Math.max(1, sh.getLastColumn()), out = {};
+  const h = sh.getRange(1, 1, 1, last).getDisplayValues()[0].map(x => String(x).trim());
+  const miss = names.filter(n => h.indexOf(n) < 0);
+  if (miss.length && make) {
+    if (sh.getLastRow() > 1) preBackup_(sh);
+    const need = last + miss.length - sh.getMaxColumns();
+    if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
+    sh.getRange(1, last + 1, sh.getMaxRows(), miss.length).setNumberFormat('@');
+    sh.getRange(1, last + 1, 1, miss.length).setValues([miss]).setFontWeight('bold');
+    miss.forEach(n => h.push(n));
+  }
+  names.forEach(n => { out[n] = h.indexOf(n) + 1; });
+  return out;
+}
+/** 第一次替舊分頁加欄位之前，先備份整份試算表（只做一次）；雲端硬碟備份不了，就在試算表裡複製那個分頁；都不行就不加 */
+function preBackup_(sh) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('v2_backup')) return;
+  const name = backupNow();
+  if (name) { props.setProperty('v2_backup', name); return; }
+  sh.copyTo(sh.getParent()).setName('備份 ' + sh.getName() + ' ' + Utilities.formatDate(new Date(), TZ, 'MMdd HHmmss')).hideSheet();
+}
+function tabMake_(ss, name, head) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, sh.getMaxRows(), head.length).setNumberFormat('@'); sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#475467').setFontColor('#ffffff'); sh.setFrozenRows(1); }
+  return sh;
+}
+/** 拿整支程式共用的鎖（拿不到回傳 null）。holding_ 記住這次執行是不是已經拿著，裡面的函式就不會重複拿、提早放 */
+let holding_ = false;
+function lock_(ms) {
+  if (holding_) return { releaseLock: () => {} }; // 外層已經拿著，由外層放
+  const l = LockService.getScriptLock();
+  if (!l.tryLock(ms)) return null;
+  holding_ = true;
+  return { releaseLock: () => { holding_ = false; l.releaseLock(); } };
+}
+/** 拿鎖做一件事；這次執行已經有鎖就直接做。拿不到回傳 undefined */
+function withLock_(ms, f) {
+  if (holding_) return f();
+  const lock = lock_(ms);
+  if (!lock) return undefined;
+  try { return f(); } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+}
+
+/* ---------- 人員識別碼 ----------
+ * 分頁「人員識別碼」：每位夥伴一列，人員ID 建立後不變，也不會重複使用。
+ * 認人的順序：會員編號 → 姓名＋本部＋支部＋地區＋組 → 姓名＋單位 → 全名單只剩一位同名（換單位，會在備註註明）。
+ * 會員編號不同就一定是不同人。名單重新匯入、排序、換組都不會換 ID。
+ */
+const PID_TAB = '人員識別碼', PID_HEAD = ['人員ID', '會員編號', '姓名', '本部', '支部', '地區', '組', '建立日期', '備註'];
+function roster_(ss, rows) {
+  const ps = rows.map(r => ({ id: '', mid: pick_(r, ['會員編號', '會員號']).replace(/\s/g, ''), name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']), grp: pick_(r, ['組', '組別']), role: pick_(r, ['職務']) }));
+  const cache = CacheService.getScriptCache();
+  const key = 'pid_v1_' + hash_(JSON.stringify(ps.map(p => [p.mid, p.name, p.hq, p.br, p.area, p.grp])));
+  try { const ids = JSON.parse(cache.get(key) || 'null'); if (ids && ids.length === ps.length) { ps.forEach((p, i) => { p.id = ids[i]; }); return ps; } } catch (e) {}
+  const read = () => readTab_(ss, PID_TAB).map(r => ({ id: r['人員ID'] || '', mid: r['會員編號'] || '', name: r['姓名'] || '', hq: r['本部'] || '', br: r['支部'] || '', area: r['地區'] || '', grp: r['組'] || '', at: r['建立日期'] || '', note: r['備註'] || '' }));
+  const done = withLock_(15000, () => {
+    const reg = read();
+    if (assignIds_(ps, reg, now_('yyyy-MM-dd'))) {
+      const sh = tabMake_(ss, PID_TAB, PID_HEAD), v = reg.map(g => [g.id, g.mid, g.name, g.hq, g.br, g.area, g.grp, g.at, g.note]);
+      const more = v.length + 1 - sh.getMaxRows();
+      if (more > 0) sh.insertRowsAfter(sh.getMaxRows(), more);
+      if (v.length) { sh.getRange(2, 1, v.length, PID_HEAD.length).setNumberFormat('@'); sh.getRange(2, 1, v.length, PID_HEAD.length).setValues(v); }
+    }
+    return true;
+  });
+  if (!done) throw new Error('busy'); // 沒有 ID 就不要往下做，網站會自動再試
+  try { cache.put(key, JSON.stringify(ps.map(p => p.id)), 21600); } catch (e) {}
+  return ps;
+}
+/** 把名單上的人對到已經有的 ID，對不到的給新的。有改到 reg 就回傳 true */
+function assignIds_(ps, reg, today) {
+  let changed = false;
+  const first = {}, twin = [];
+  ps.forEach(p => {
+    if (!p.mid || !p.name) return;
+    const o = first[p.mid];
+    if (!o) first[p.mid] = p;
+    else if (o.name === p.name) twin.push([p, o]); // 同一個人列兩次（兩個職務）
+    else p.mid = '';                               // 會員編號填重複了：不能拿來認人
+  });
+  const isTwin = new Set(twin.map(x => x[0])), byMid = {}, used = new Set();
+  reg.forEach(g => { if (g.mid && !byMid[g.mid]) byMid[g.mid] = g; });
+  const take = (p, g, note) => {
+    p.id = g.id; used.add(g);
+    ['name', 'hq', 'br', 'area', 'grp'].forEach(k => { if (g[k] !== p[k]) { g[k] = p[k]; changed = true; } });
+    if (p.mid && g.mid !== p.mid) { g.mid = p.mid; changed = true; }
+    if (note) { g.note = today + ' ' + note; changed = true; }
+  };
+  const left = () => ps.filter(p => p.name && !p.id && !isTwin.has(p));
+  left().forEach(p => { const g = p.mid && byMid[p.mid]; if (g && !used.has(g)) take(p, g); });
+  const ok = (p, g) => !p.mid || !g.mid || p.mid === g.mid;
+  [p => [p.name, norm_(p.hq), norm_(p.br), norm_(p.area), p.grp], p => [p.name, norm_(p.hq), norm_(p.br), norm_(p.area)], p => [p.name]].forEach((kf, lv) => {
+    const L = {}, G = {}, put = (o, x) => { const k = kf(x).join('|'); (o[k] = o[k] || []).push(x); };
+    left().forEach(p => put(L, p)); reg.forEach(g => { if (!used.has(g)) put(G, g); });
+    Object.keys(L).forEach(k => {
+      const l = L[k], gs = G[k] || [];
+      if (lv === 0) l.forEach(p => { const g = gs.find(x => !used.has(x) && ok(p, x)); if (g) take(p, g); });
+      else if (l.length === 1 && gs.length === 1 && ok(l[0], gs[0])) { const o = gs[0], from = [o.hq, o.br, o.area].filter(Boolean).join(' '); take(l[0], o, lv === 2 ? '換單位，自動認成同一位（原 ' + (from || '區') + '）' : ''); }
+    });
+  });
+  const names = {}; reg.forEach(g => { if (!used.has(g)) names[g.name] = 1; });
+  left().forEach(p => {
+    const g = { id: newId_('p'), mid: p.mid, name: p.name, hq: p.hq, br: p.br, area: p.area, grp: p.grp, at: today, note: names[p.name] && !p.mid ? today + ' 有同名的舊資料對不起來，請確認是不是同一位' : '' };
+    reg.push(g); used.add(g); p.id = g.id; changed = true;
+  });
+  twin.forEach(x => { x[0].id = x[1].id; });
+  return changed;
+}
+function pindex_(R) {
+  const ix = { list: R, byId: {}, byMid: {}, byName: {} };
+  R.forEach(p => { if (!p.name || !p.id || ix.byId[p.id]) return; ix.byId[p.id] = p; if (p.mid) ix.byMid[p.mid] = p; (ix.byName[p.name] = ix.byName[p.name] || []).push(p); });
+  return ix;
+}
+/** 一筆資料是名單上的誰：{ p } 找到唯一一位；{ amb:[…] } 有好幾位分不出來；{ none:[同名但單位不同的人] } */
+function who_(px, q) {
+  if (q.pid) return px.byId[q.pid] ? { p: px.byId[q.pid] } : { none: [], gone: true };
+  if (q.mid && px.byMid[q.mid]) return { p: px.byMid[q.mid] };
+  const all = px.byName[String(q.name || '').trim()] || [];
+  let c = all.filter(p => norm_(p.area) === norm_(q.area));
+  ['hq', 'br', 'grp'].forEach(k => { if (c.length > 1 && q[k]) { const n = c.filter(p => norm_(p[k]) === norm_(q[k])); if (n.length) c = n; } });
+  return c.length === 1 ? { p: c[0] } : c.length ? { amb: c } : { none: all };
+}
+
+/* ---------- 場次 ----------
+ * 分頁「場次」：每場活動一列，場次ID 不會因為改名、改地點、改時間而變。
+ *   g… Google 日曆（用日曆自己的活動代碼；重複活動每一次再加上日期）
+ *   z… 座談會（月份＋本部＋支部＋地區＋組）　x… 網站上自己建的　o… 沒有場次ID的舊紀錄（日期＋名稱）
+ */
+const EV_TAB = '場次', EV_HEAD = ['場次ID', '來源', '日期', '開始', '結束', '活動', '地點', '本部', '指定本部', '建立人', '範圍本部', '範圍支部', '範圍地區', '曾用名稱', '日曆代碼', '更新時間'];
+const meetName_ = m => m.area + '地區・' + m.grp + '組座談會';
+const evKey_ = (d, t) => d + '|' + evN_(t);
+const oid_ = (d, t) => 'o' + hash_(evKey_(d, t));
+function evRows_(ss) {
+  return readTab_(ss, EV_TAB).map((r, i) => ({ row: i + 2, id: r['場次ID'], src: r['來源'], d: dateOf_(r['日期']), s: r['開始'], e: r['結束'], t: r['活動'], p: r['地點'], hq0: r['本部'], hqSet: r['指定本部'], hq: r['指定本部'] || r['本部'] || '全區', by: r['建立人'], uhq: r['範圍本部'], ubr: r['範圍支部'], uarea: r['範圍地區'], old: String(r['曾用名稱'] || '').split('\n').filter(Boolean), cal: r['日曆代碼'] })).filter(e => e.id && e.d);
+}
+const evLine_ = e => [e.id, e.src || '', e.d, e.s || '', e.e || '', e.t, e.p || '', e.hq0 || '', e.hqSet || '', e.by || '', e.uhq || '', e.ubr || '', e.uarea || '', (e.old || []).join('\n'), e.cal || '', now_()];
+/** 寫進「場次」：有 row 的改那一列，沒有的加在最後。要先拿到鎖 */
+function evPut_(ss, list) {
+  if (!list.length) return;
+  const sh = tabMake_(ss, EV_TAB, EV_HEAD), W = EV_HEAD.length;
+  list.filter(e => e.row).forEach(e => sh.getRange(e.row, 1, 1, W).setValues([evLine_(e)]));
+  const add = list.filter(e => !e.row);
+  if (!add.length) return;
+  const r0 = sh.getLastRow() + 1, more = r0 + add.length - 1 - sh.getMaxRows();
+  if (more > 0) sh.insertRowsAfter(sh.getMaxRows(), more);
+  sh.getRange(r0, 1, add.length, W).setNumberFormat('@');
+  sh.getRange(r0, 1, add.length, W).setValues(add.map(evLine_));
+}
+function evIndex_(ss) {
+  const ix = { byId: {}, byKey: {} };
+  const add = e => {
+    if (ix.byId[e.id]) return;
+    ix.byId[e.id] = e;
+    [evKey_(e.d, e.t)].concat(e.old || []).forEach(k => { const l = ix.byKey[k] = ix.byKey[k] || []; if (l.indexOf(e) < 0) l.push(e); });
+  };
+  evRows_(ss).forEach(e => { e.reg = 1; add(e); });
+  // 「場次」還沒記到的：看暫存裡的日曆和座談會表
+  try { (calEvents_(true).list || []).forEach(x => add(Object.assign({ src: '日曆' }, x))); } catch (e) {}
+  try { cached_('meetings', 'meetings_v5', 300, true, readMeetings_).list.forEach(m => { if (m.date) add({ id: m.id, src: '座談會', d: m.date, s: m.time, t: meetName_(m), p: '', hq: m.hq, hq0: m.hq }); }); } catch (e) {}
+  return ix;
+}
+/** 沒有場次ID 的舊資料是哪一場：剛好一場就是它；沒有就用日期＋名稱當一場；兩場以上同名 → amb */
+function evOf_(ex, eid, d, t, time) {
+  if (eid && ex.byId[eid]) return { e: ex.byId[eid] };
+  if (eid && eid !== oid_(d, t)) return { e: { id: eid, d: d, t: evN_(t), s: '', p: '' }, lost: true };
+  let c = ex.byKey[evKey_(d, t)] || [];
+  if (c.length > 1 && time) { const n = c.filter(x => x.s === time); if (n.length === 1) c = n; }
+  if (c.length === 1) return { e: c[0] };
+  return { e: { id: oid_(d, t), d: d, t: evN_(t), s: '', p: '' }, amb: c.length ? c : null };
+}
+/** 網站上自己建一場活動（日曆上沒有的） */
+function evAdd_(ss, req, me, inScope) {
+  const d = dateOf_(req.d), t = evN_(safe_(req.ev, 80)), s = /^\d{1,2}:\d{2}$/.test(req.s || '') ? ('0' + req.s).slice(-5) : '', p = safe_(req.p, 60);
+  if (!d || !t) return { ok: false, error: 'bad_event' };
+  const lv = ['全區', '本部', '支部', '地區'].indexOf(me.scope);
+  const u = { uhq: lv > 0 ? me.hq : '', ubr: lv > 1 ? me.br : '', uarea: lv > 2 ? me.area : '' };
+  const r = withLock_(15000, () => {
+    const same = evRows_(ss).find(e => e.src === '自建' && e.d === d && evN_(e.t) === t && (e.s || '') === s && ['uhq', 'ubr', 'uarea'].every(k => norm_(e[k]) === norm_(u[k])));
+    if (same) return same.id;
+    const e = Object.assign({ id: newId_('x'), src: '自建', d: d, s: s, t: t, p: p, by: safe_(me.name) || me.email }, u);
+    evPut_(ss, [e]);
+    return e.id;
+  });
+  return r ? { ok: true, eid: r, evx: ownEvents_(ss, me, inScope) } : { ok: false, error: 'busy' };
+}
+const inUnit_ = (me, e) => (!e.uhq || norm_(e.uhq) === norm_(me.hq)) && (!e.ubr || norm_(e.ubr) === norm_(me.br)) && (!e.uarea || norm_(e.uarea) === norm_(me.area));
+const evSee_ = (e, me, inScope) => e.src !== '自建' || inUnit_(me, e) || inScope({ hq: e.uhq, br: e.ubr, area: e.uarea });
+function ownEvents_(ss, me, inScope) {
+  try {
+    const from = Utilities.formatDate(new Date(Date.now() - 181 * 864e5), TZ, 'yyyy-MM-dd');
+    return evRows_(ss).filter(e => e.src === '自建' && e.d >= from && evSee_(e, me, inScope)).map(e => ({ id: e.id, d: e.d, s: e.s, t: e.t, p: e.p }));
+  } catch (e) { return []; }
+}
+
+/* ---------- 出席紀錄（讀） ---------- */
+const REC_IDS = ['人員ID', '場次ID', '開始時間'];
+/** 最近 6 個月所有出席紀錄，對好是誰、哪一場。對不出來的 pid 是空的、x 註明原因 */
+function recRows_(ss, px) {
   const from = Utilities.formatDate(new Date(Date.now() - 186 * 864e5), TZ, 'yyyy-MM-dd');
-  return readTab_(ss, '出席紀錄').map(r => ({
-    d: dateOf_(r['日期']), ev: pick_(r, ['活動']), name: pick_(r, ['姓名']),
-    hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區'])
-  })).filter(r => r.d && r.d >= from && r.name && inScope(r)).map(r => ({ d: r.d, ev: r.ev, name: r.name, area: r.area }));
+  const raw = readTab_(ss, '出席紀錄');
+  const ex = raw.length ? evIndex_(ss) : null, seen = {}, out = [];
+  raw.forEach((r, i) => {
+    const d0 = dateOf_(r['日期']), name = pick_(r, ['姓名']);
+    if (!d0 || !name) return;
+    const w = who_(px, { pid: r['人員ID'], name: name, hq: r['本部'], br: r['支部'], area: r['地區'] });
+    const v = evOf_(ex, r['場次ID'], d0, r['活動'], r['開始時間']), e = v.e;
+    if (e.d < from) return;
+    const pid = w.p ? w.p.id : r['人員ID'] || '';
+    const k = e.id + '|' + (pid || name + '|' + norm_(r['地區']));
+    if (seen[k] && pid) return; // 同一個人同一場只算一次
+    seen[k] = 1;
+    out.push({ row: i + 2, d: e.d, ev: e.t, s: e.s || '', p: e.p || '', eid: e.id, pid: pid, name: w.p ? w.p.name : name,
+      unit: w.p || { hq: r['本部'] || '', br: r['支部'] || '', area: r['地區'] || '' }, x: w.p ? '' : w.amb ? 'amb' : 'none', q: v.amb ? 1 : 0, w: w, v: v, raw: r });
+  });
+  return out;
+}
+function wireRecs_(all, inScope) {
+  return all.filter(r => inScope(r.unit)).map(r => {
+    const o = { d: r.d, ev: r.ev, name: r.name, area: r.unit.area, pid: r.pid, eid: r.eid };
+    if (r.s) o.s = r.s; if (r.p) o.p = r.p; if (r.x) o.x = r.x; if (r.q) o.q = 1;
+    return o;
+  });
+}
+function readRecs_(ss, inScope, px) { return wireRecs_(recRows_(ss, px), inScope); }
+
+/* ---------- 學會系統匯入的出席（月統計） ---------- */
+function importRows_(ss, px) {
+  return tabOnce_(ss, '出席').map((r, i) => {
+    const w = who_(px, { pid: r['人員ID'], mid: pick_(r, ['會員編號', '會員號']).replace(/\s/g, ''), name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']), grp: pick_(r, ['組', '組別']) });
+    return { row: i + 2, m: monthOf_(r['月份']), n: Number(pick_(r, ['出席次數', '次數'])) || 0, pid: w.p ? w.p.id : '', w: w, name: pick_(r, ['姓名']), hq: w.p ? w.p.hq : pick_(r, ['本部']), unit: [pick_(r, ['本部']), pick_(r, ['支部']), pick_(r, ['地區'])].filter(Boolean).join(' ') };
+  }).filter(r => r.m && r.name);
+}
+/** 每個月資料完不完整。st：full 已完整匯入／part 匯入不完整／web 僅有網站點名／none 尚未匯入／now 本月進行中 */
+function monthInfo_(ms, thisM, imp, recs, rows) {
+  const by = {}, web = {}, today = now_('yyyy-MM-dd');
+  imp.forEach(r => { const o = by[r.m] = by[r.m] || { n: 0, sig: 0, hq: {} }; o.n++; o.sig = (o.sig * 31 + r.n * 7 + r.name.length + r.name.charCodeAt(0) + (r.name.charCodeAt(1) || 0)) % 1000000007; if (r.hq) o.hq[norm_(r.hq)] = 1; });
+  recs.forEach(r => { const m = r.d.slice(0, 7); web[m] = (web[m] || 0) + 1; });
+  const hqs = {}; rows.forEach(r => { const h = norm_(pick_(r, ['本部'])); if (h) hqs[h] = 1; });
+  // 匯入日期：某個月的資料第一次出現或有變動的那天。第一次啟用時已經在的月份不知道是哪天匯入，留空
+  const props = PropertiesService.getScriptProperties();
+  let log = null; try { log = JSON.parse(props.getProperty('att_months') || 'null'); } catch (e) {}
+  const base = !log; log = log || {};
+  let dirty = base;
+  ms.forEach(m => {
+    const o = by[m]; if (!o) return;
+    const sig = o.n + '.' + o.sig;
+    if (!log[m] || log[m][0] !== sig) { log[m] = [sig, base && m !== thisM ? '' : today]; dirty = true; }
+  });
+  Object.keys(log).forEach(m => { if (m < ms[0]) { delete log[m]; dirty = true; } });
+  if (dirty) try { props.setProperty('att_months', JSON.stringify(log)); } catch (e) {}
+  return ms.map(m => {
+    const o = by[m], on = o ? log[m][1] : '', x = { m: m, n: o ? o.n : 0, web: web[m] || 0, on: on, st: '', why: '' };
+    if (m === thisM) x.st = 'now';
+    else if (!o) x.st = web[m] ? 'web' : 'none';
+    else {
+      const miss = Object.keys(hqs).filter(h => !o.hq[h]);
+      if (miss.length) { x.st = 'part'; x.why = '少了' + miss.join('、') + '本部'; }
+      else if (on && on.slice(0, 7) <= m) { x.st = 'part'; x.why = '匯入那天這個月還沒過完'; }
+      else x.st = 'full';
+    }
+    return x;
+  });
+}
+
+/* ---------- 不用重新登入就換成最新：切回網站、按「更新」時用 ---------- */
+function syncAll_(ss, req, me, inScope, px, careScope) {
+  const out = { ok: true, me: me, at: Date.now() };
+  // 按了「更新」：20 秒內剛讀過就不再讀
+  const ttl = req.force ? 20 : 0;
+  out.cal = calSafe_(false, ttl);
+  out.meetings = meetingsFor_(me, inScope, false, ttl);
+  out.recs = readRecs_(ss, inScope, px);
+  out.evx = ownEvents_(ss, me, inScope);
+  out.evroles = evRolesSafe_(ss);
+  out.duty = dutyList_();
+  if (careScope) out.cares = readCares_(ss, careScope, px, me);
+  return out;
+}
+
+/* ---------- 資料核對（只給區男子部長、區男子部企劃長） ----------
+ * 沒有 ID 的舊資料平常是「讀的時候」自動對：剛好對到一位、一場就算；分不出來的列在這裡，由人來選。
+ * ids_fill：先備份整份試算表，再把已經對得出來的 ID 填進空白的 ID 欄（只填新欄位的空格，原本的內容都不改）。
+ */
+const unitTxt_ = p => [p.hq, p.br, p.area, p.grp].filter(Boolean).join(' ') || '區';
+const pc_ = l => (l || []).slice(0, 8).map(p => ({ id: p.id, t: p.name + '・' + unitTxt_(p) + (p.role ? '・' + p.role : '') }));
+const ec_ = l => (l || []).slice(0, 8).map(e => ({ id: e.id, t: [e.s || '整天', e.t, e.p].filter(Boolean).join('・') }));
+function check_(ss, req, me, px) {
+  const all = recRows_(ss, px), imp = importRows_(ss, px), items = [];
+  let blank = 0, gone = 0;
+  all.forEach(r => {
+    const cand = r.w.p || r.w.gone ? null : r.w.amb || (r.w.none.length ? r.w.none : null);
+    if ((!r.raw['人員ID'] && r.pid) || (!r.raw['場次ID'] && !r.q)) blank++;
+    if (r.x === 'none' && !cand) gone++;
+    if (cand || r.q) items.push({ tab: 'rec', row: r.row, d: dateOf_(r.raw['日期']), name: r.name, t: r.ev, unit: unitTxt_(r.unit), pc: cand ? pc_(cand) : null, ec: r.q ? ec_(r.v.amb) : null });
+  });
+  careRows_(ss, px).forEach(c => {
+    if (!c.pid0 && c.pid) blank++;
+    const cand = c.w.p || c.w.gone ? null : c.w.amb || (c.w.none.length ? c.w.none : null);
+    if (cand) items.push({ tab: 'care', row: c.row, d: c.d, name: c.name, t: c.kind + '（' + c.by + ' 記）', unit: unitTxt_(c), pc: pc_(cand), ec: null });
+  });
+  readEvRoles_(ss).filter(o => o.q).forEach(o => items.push({ tab: 'role', row: o.row, d: o.d, name: '', t: o.ev, unit: '活動擔當', pc: null, ec: ec_(o.amb) }));
+  // 同單位同名、又沒有會員編號可以分辨的人
+  const same = {};
+  px.list.forEach(p => { if (p.name) { const k = [p.name, norm_(p.hq), norm_(p.br), norm_(p.area)].join('|'); (same[k] = same[k] || []).push(p); } });
+  const twins = Object.keys(same).map(k => same[k]).filter(l => l.length > 1 && new Set(l.map(p => p.id)).size > 1).map(l => ({ name: l[0].name, list: l.map(p => unitTxt_(p) + (p.mid ? '（有會員編號）' : '')) , sure: l.every(p => p.mid) }));
+  const notes = readTab_(ss, PID_TAB).filter(r => r['備註']).slice(-50).map(r => ({ name: r['姓名'], unit: [r['本部'], r['支部'], r['地區'], r['組']].filter(Boolean).join(' '), note: r['備註'] }));
+  // 學會系統匯入 vs. 網站點名：同一個月兩邊各有誰
+  const cmp = {}, get = m => cmp[m] = cmp[m] || { i: {}, w: {} };
+  imp.forEach(r => { if (r.pid && r.n) get(r.m).i[r.pid] = 1; });
+  all.forEach(r => { if (r.pid && !r.x) get(r.d.slice(0, 7)).w[r.pid] = 1; });
+  const from = now_('yyyy-MM-dd'), m0 = Utilities.formatDate(new Date(Date.now() - 160 * 864e5), TZ, 'yyyy-MM');
+  const months = Object.keys(cmp).filter(m => m >= m0 && m <= from.slice(0, 7)).sort().reverse().map(m => {
+    const i = Object.keys(cmp[m].i), w = Object.keys(cmp[m].w), only = w.filter(k => !cmp[m].i[k]);
+    return { m: m, both: w.length - only.length, imp: i.filter(k => !cmp[m].w[k]).length, web: only.length, names: only.slice(0, 40).map(k => px.byId[k] ? px.byId[k].name : '') };
+  });
+  const impBad = imp.filter(r => !r.pid && r.m >= m0 && r.n);
+  return { ok: true, check: { blank: blank, gone: gone, total: items.length, items: items.slice(0, 200), twins: twins, notes: notes, months: months, impBad: impBad.slice(0, 60).map(r => ({ m: r.m, name: r.name, unit: r.unit, n: r.n, amb: !!r.w.amb })), impBadN: impBad.length, backup: String(PropertiesService.getScriptProperties().getProperty('ids_filled') || '') } };
+}
+const CHECK_TABS = { rec: ['出席紀錄', REC_IDS], care: ['關懷紀錄', ['人員ID']], role: ['活動擔當', ['場次ID', '開始時間']] };
+function checkFix_(ss, req, me, px) {
+  const def = CHECK_TABS[req.tab], row = Number(req.row) || 0;
+  const sh = def && ss.getSheetByName(def[0]);
+  if (!sh || row < 2) return { ok: false, error: 'bad_request' };
+  const ex = evIndex_(ss);
+  const r = withLock_(15000, () => {
+    if (row > sh.getLastRow()) return { ok: false, error: 'changed' };
+    const C = cols_(sh, def[1], true), H = cols_(sh, ['日期', '姓名'], false);
+    const v = sh.getRange(row, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+    // 核對頁打開後有人動過這張表，列號就不準了：日期、姓名要一樣才寫
+    if (dateOf_(v[H['日期'] - 1]) !== req.d && dutyDate_(v[H['日期'] - 1]) !== req.d) return { ok: false, error: 'changed' };
+    if (H['姓名'] && String(v[H['姓名'] - 1]).trim() !== String(req.name || '')) return { ok: false, error: 'changed' };
+    const put = (k, x) => { if (C[k] && !String(v[C[k] - 1]).trim()) sh.getRange(row, C[k]).setValue(x); };
+    if (req.pid) { const p = px.byId[req.pid]; if (!p || p.name !== req.name) return { ok: false, error: 'bad_request' }; put('人員ID', p.id); }
+    if (req.eid) { const e = ex.byId[req.eid]; if (!e || e.d !== req.d) return { ok: false, error: 'bad_request' }; put('場次ID', e.id); put('開始時間', e.s || ''); }
+    PropertiesService.getScriptProperties().setProperty('att_dirty', '1');
+    return { ok: true };
+  });
+  if (!r) return { ok: false, error: 'busy' };
+  return r.ok ? check_(ss, req, me, px) : r;
+}
+function idsFill_(ss, req, me, px) {
+  const name = backupNow();
+  if (!name) return { ok: false, error: 'backup_failed' }; // 備份沒成功就不動
+  const ex = evIndex_(ss);
+  const n = withLock_(20000, () => {
+    let k = 0;
+    const fill = (tab, ids, f) => {
+      const sh = ss.getSheetByName(tab); if (!sh || sh.getLastRow() < 2) return;
+      const C = cols_(sh, ids, true), h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+      const v = sh.getRange(2, 1, sh.getLastRow() - 1, h.length).getDisplayValues();
+      const cur = v.map(r => ids.map(c => r[C[c] - 1]));
+      v.forEach((r, i) => { const o = {}; h.forEach((c, j) => { if (c) o[c] = String(r[j]).trim(); }); const got = f(o) || {}; ids.forEach((c, j) => { if (!String(cur[i][j]).trim() && got[c]) { cur[i][j] = got[c]; k++; } }); });
+      ids.forEach((c, j) => sh.getRange(2, C[c], cur.length, 1).setValues(cur.map(r => [r[j]])));
+    };
+    const evIds = (d, t, o) => { const g = evOf_(ex, o['場次ID'], d, t, o['開始時間'] || o['時間']); return g.amb || g.lost || !d ? {} : { '場次ID': g.e.id, '開始時間': g.e.s || '' }; };
+    fill('出席紀錄', REC_IDS, o => { const w = who_(px, { pid: o['人員ID'], name: o['姓名'], hq: o['本部'], br: o['支部'], area: o['地區'] }); return Object.assign({ '人員ID': w.p ? w.p.id : '' }, evIds(dateOf_(o['日期']), o['活動'], o)); });
+    fill('關懷紀錄', ['人員ID'], o => { const w = who_(px, { pid: o['人員ID'], name: o['姓名'], hq: o['本部'], br: o['支部'], area: o['地區'] }); return { '人員ID': w.p ? w.p.id : '' }; });
+    fill('活動擔當', ['場次ID', '開始時間'], o => evIds(dutyDate_(o['日期']), o['活動'], o));
+    return k + 1;
+  });
+  if (!n) return { ok: false, error: 'busy' };
+  PropertiesService.getScriptProperties().setProperty('ids_filled', now_() + '｜' + name);
+  return Object.assign(check_(ss, req, me, px), { filled: n - 1, backup: name });
 }
 
 /* ---------- 傳達事項（上傳資料）----------
@@ -240,8 +629,8 @@ function docUp_(ss, req, me) {
   try { bytes = Utilities.base64Decode(String(req.b64 || '')); } catch (e) { return { ok: false, error: 'bad_file' }; }
   if (!bytes.length || bytes.length > DOC_MAX) return { ok: false, error: 'too_big' };
   const file = docFolder_().createFile(Utilities.newBlob(bytes, String(req.mime || 'application/octet-stream').slice(0, 100), name));
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) { file.setTrashed(true); return { ok: false, error: 'busy' }; }
+  const lock = lock_(15000);
+  if (!lock) { file.setTrashed(true); return { ok: false, error: 'busy' }; }
   try {
     docSheet_(ss).appendRow([month, kind, lv, name, file.getId(), bytes.length, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]);
   } finally { lock.releaseLock(); }
@@ -269,8 +658,8 @@ function planPdf_() {
 }
 function docDel_(ss, req, me) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     const sh = docSheet_(ss);
     if (sh.getLastRow() >= 2) {
@@ -348,8 +737,8 @@ function hlSave_(ss, req, me) {
   const month = /^\d{4}-\d{2}$/.test(req.month) ? req.month : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
   const src = safe_(req.src, 120), by = safe_(me.listedName) || me.email, at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
   const items = (Array.isArray(req.items) ? req.items : []).slice(0, 80).map((x, i) => [month, doc, src, safe_(x.t, 100), String(x.c || '').replace(/^[=+\-@]+/, '').slice(0, 20000), hlAud_(x.aud), i + 1, by, at, safe_(x.s, 120), HL_TOPIC.indexOf(x.k) >= 0 ? x.k : '']).filter(r => r[3]);
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     const sh = hlSheet_(ss);
     if (sh.getLastRow() >= 2) {
@@ -386,102 +775,206 @@ function careSheet_(ss) {
   CARE_HEAD.forEach((k, i) => { if (i >= 9 && String(h[i]).trim() !== k) sh.getRange(1, i + 1).setValue(k).setFontWeight('bold'); });
   return sh;
 }
-function readCares_(ss, inScope) {
+/* 下次聯絡的約定：寫在那筆關懷紀錄同一列，跟著「對象＋負責人」走。
+ * 別的幹部新增紀錄不會動到它；要負責人（或區級）按完成、改期、取消、交接才會變。
+ * 舊紀錄沒有這幾欄：約定算寫的人的；同一位幹部後來又寫過一筆，才算聯絡過了。 */
+const CARE_MORE = ['人員ID', '紀錄ID', '提醒負責人', '負責人帳號', '提醒狀態', '提醒處理'];
+const careMark_ = k => k === '失聯' || k === '恢復';
+function careRows_(ss, px) {
+  const sh = ss.getSheetByName('關懷紀錄');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const C = cols_(sh, CARE_MORE, false);
+  const all = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getDisplayValues().map((r, i) => {
+    const g = k => C[k] ? String(r[C[k] - 1] || '').trim() : '', s = j => String(r[j] === undefined ? '' : r[j]).trim();
+    const c = { row: i + 2, d: dateOf_(s(0)), name: s(1), hq: s(2), br: s(3), area: s(4), kind: s(5), text: s(6), by: s(7), at: s(8), next: dateOf_(s(9)) || '', g1: s(10), g2: s(11),
+      pid0: g('人員ID'), rid: g('紀錄ID'), own: g('提醒負責人') || s(7), mail: g('負責人帳號').toLowerCase(), st: g('提醒狀態'), log: g('提醒處理') };
+    if (!c.d || !c.name) return null;
+    c.w = who_(px, { pid: c.pid0, name: c.name, hq: c.hq, br: c.br, area: c.area });
+    c.pid = c.w.p ? c.w.p.id : c.pid0;
+    if (c.w.p) ['hq', 'br', 'area'].forEach(k => { c[k] = c.w.p[k]; });
+    return c;
+  }).filter(Boolean);
+  const last = {}, k = c => (c.pid || c.name + '|' + norm_(c.area)) + '|' + c.by, t = c => c.d + ' ' + c.at;
+  all.forEach(c => { if (c.rid || careMark_(c.kind)) return; const o = last[k(c)]; if (!o || t(c) >= t(o)) last[k(c)] = c; });
+  all.forEach(c => { c.rem = !c.next ? '' : /完成/.test(c.st) ? 'done' : /取消/.test(c.st) ? 'cancel' : c.st || c.rid || last[k(c)] === c ? 'open' : 'done'; });
+  return all;
+}
+const careMine_ = (c, me) => c.mail ? mailKey_(c.mail) === mailKey_(me.email) : !!c.own && (c.own === safe_(me.listedName) || c.own.toLowerCase() === me.email);
+function readCares_(ss, inScope, px, me) {
   try {
-    const sh = ss.getSheetByName('關懷紀錄');
-    if (!sh || sh.getLastRow() < 2) return [];
     const from = Utilities.formatDate(new Date(Date.now() - 180 * 864e5), TZ, 'yyyy-MM-dd');
-    const all = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(CARE_HEAD.length, sh.getMaxColumns())).getDisplayValues().map((r, i) => ({
-      row: i + 2, d: dateOf_(r[0]), name: String(r[1]).trim(), hq: String(r[2]).trim(), br: String(r[3]).trim(), area: String(r[4]).trim(),
-      kind: String(r[5]).trim(), text: String(r[6]).trim(), by: String(r[7]).trim(), at: String(r[8]).trim(), next: dateOf_(r[9]) || '',
-      g1: String(r[10] || '').trim(), g2: String(r[11] || '').trim()
-    })).filter(c => c.d && c.name && inScope(c));
-    // 半年內的紀錄，加上每人最新一筆有寫目標的（目標跟著人，不會因為太久沒寫就消失）
+    const all = careRows_(ss, px).filter(inScope);
+    // 半年內的紀錄，加上每人最新一筆有寫目標的（目標跟著人，不會因為太久沒寫就消失）、最新的失聯標記、還沒完成的約定
     const goalRow = {};
     const lostRow = {};
     all.forEach(c => {
-      const k = c.name + '|' + norm_(c.area);
+      const k = c.pid || c.name + '|' + norm_(c.area);
       if (c.g1 || c.g2) { const o = goalRow[k]; if (!o || c.d + c.at >= o.d + o.at) goalRow[k] = c; }
-      if (c.kind === '失聯' || c.kind === '恢復') { const o = lostRow[k]; if (!o || c.at > o.at || (c.at === o.at && c.row > o.row)) lostRow[k] = c; }
+      if (careMark_(c.kind)) { const o = lostRow[k]; if (!o || c.at > o.at || (c.at === o.at && c.row > o.row)) lostRow[k] = c; }
     });
     const keep = {}; Object.keys(goalRow).forEach(k => { keep[goalRow[k].row] = 1; }); Object.keys(lostRow).forEach(k => { keep[lostRow[k].row] = 1; });
-    return all.filter(c => c.d >= from || keep[c.row]).slice(-3000);
-  } catch (e) { return []; }
+    return all.filter(c => c.d >= from || keep[c.row] || c.rem === 'open').slice(-3000).map(c => {
+      const o = { row: c.row, d: c.d, name: c.name, hq: c.hq, br: c.br, area: c.area, kind: c.kind, text: c.text, by: c.by, at: c.at, next: c.next, g1: c.g1, g2: c.g2, pid: c.pid };
+      if (c.rid) o.rid = c.rid;
+      if (c.next) { o.rem = c.rem; o.own = c.own; if (careMine_(c, me)) o.mine = 1; if (c.log) o.log = c.log; }
+      if (!c.w.p) o.x = c.w.amb ? 'amb' : 'none';
+      return o;
+    });
+  } catch (e) { console.warn('讀關懷紀錄失敗：' + e); return []; }
 }
-function careAdd_(ss, req, me, rows, inScope) {
-  const name = String(req.name || '').trim();
-  const r = rows.find(x => pick_(x, ['姓名']) === name && norm_(pick_(x, ['地區'])) === norm_(req.area || ''));
-  const p = r ? { name: name, hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) } : null;
-  if (!p || !inScope(p)) return { ok: false, error: 'no_permission' };
-  const d = dateOf_(req.d) || Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+function careSet_(sh, C, row, o) { Object.keys(o).forEach(k => sh.getRange(row, C[k]).setValue(o[k])); }
+const careLog_ = (c, txt) => (c.log ? c.log + '\n' : '') + now_('MM/dd HH:mm') + ' ' + txt;
+function careAdd_(ss, req, me, px, inScope) {
+  const w = who_(px, { pid: req.pid, name: String(req.name || '').trim(), area: req.area || '' }), p = w.p;
+  if (!p && w.amb) return { ok: false, error: '這個地區有同名的夥伴，請重新整理網頁再寫一次' };
+  if (!p || !inScope({ pid: p.id, name: p.name, hq: p.hq, br: p.br, area: p.area })) return { ok: false, error: 'no_permission' };
+  const d = dateOf_(req.d) || now_('yyyy-MM-dd');
   const kind = CARE_KINDS.indexOf(req.kind) >= 0 ? req.kind : '其他';
   const text = safe_(String(req.text || '').replace(/\r/g, ''), 1000);
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const by = safe_(me.listedName) || me.email;
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     const next = dateOf_(req.next) || '';
-    careSheet_(ss).appendRow([d, p.name, p.hq, p.br, p.area, kind, text, safe_(me.listedName) || me.email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), next, safe_(req.g1, 200), safe_(req.g2, 200)]);
+    const sh = careSheet_(ss), C = cols_(sh, CARE_MORE, true);
+    // 這次聯絡完成了哪幾個約定：網站會送 done；舊版網站沒有送，照以前的規則，自己的舊約定算完成
+    if (!careMark_(kind)) careRows_(ss, px).filter(c => c.pid === p.id && c.rem === 'open' && (careMine_(c, me) || me.scope === '全區') && (Array.isArray(req.done) ? req.done.indexOf(c.rid || 'r' + c.row) >= 0 : careMine_(c, me)))
+      .forEach(c => careSet_(sh, C, c.row, { '提醒狀態': '已完成', '提醒處理': careLog_(c, by + ' 完成聯絡') }));
+    const row = Array(sh.getLastColumn()).fill('');
+    [d, p.name, p.hq, p.br, p.area, kind, text, by, now_(), next, safe_(req.g1, 200), safe_(req.g2, 200)].forEach((v, i) => { row[i] = v; });
+    const more = { '人員ID': p.id, '紀錄ID': newId_('c'), '提醒負責人': next ? by : '', '負責人帳號': next ? me.email : '', '提醒狀態': next ? '待聯絡' : '' };
+    Object.keys(more).forEach(k => { row[C[k] - 1] = more[k]; });
+    sh.appendRow(row);
+    SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
-  return { ok: true, cares: readCares_(ss, inScope) };
+  return { ok: true, cares: readCares_(ss, inScope, px, me) };
 }
-function careDel_(ss, req, me, inScope) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+/** 處理一個約定：act = done 完成／move 改期（next）／cancel 取消／hand 交接（to） */
+function careRem_(ss, req, me, px, inScope, rows) {
+  const by = safe_(me.listedName) || me.email;
+  const to = req.act === 'hand' ? careTo_(ss, req, me, px, inScope, rows, true) : null;
+  if (to && !to.ok) return to;
+  const r = withLock_(15000, () => {
+    const c = careRows_(ss, px).find(x => (x.rid || 'r' + x.row) === String(req.rid || '') && x.name === String(req.name || ''));
+    if (!c || c.rem !== 'open') return { ok: false, error: 'changed' };
+    if (!inScope(c) || !(careMine_(c, me) || me.scope === '全區')) return { ok: false, error: 'no_permission' };
+    if (to && c.pid !== req.pid) return { ok: false, error: 'bad_request' };
+    const sh = careSheet_(ss), C = cols_(sh, CARE_MORE, true), id = c.rid ? {} : { '紀錄ID': newId_('c'), '人員ID': c.pid, '提醒負責人': c.own };
+    if (req.act === 'done') careSet_(sh, C, c.row, Object.assign(id, { '提醒狀態': '已完成', '提醒處理': careLog_(c, by + ' 完成聯絡') }));
+    else if (req.act === 'cancel') careSet_(sh, C, c.row, Object.assign(id, { '提醒狀態': '已取消', '提醒處理': careLog_(c, by + ' 取消 ' + c.next + ' 的約定') }));
+    else if (req.act === 'move') {
+      const next = dateOf_(req.next); if (!next) return { ok: false, error: 'bad_request' };
+      sh.getRange(c.row, 10).setValue(next);
+      careSet_(sh, C, c.row, Object.assign(id, { '提醒狀態': '待聯絡', '提醒處理': careLog_(c, by + ' 改期 ' + c.next + ' → ' + next) }));
+    } else if (req.act === 'hand') careSet_(sh, C, c.row, Object.assign(id, { '提醒負責人': to.name, '負責人帳號': to.email, '提醒狀態': '待聯絡', '提醒處理': careLog_(c, by + ' 交接 ' + c.own + ' → ' + to.name) }));
+    else return { ok: false, error: 'bad_request' };
+    return { ok: true };
+  });
+  if (!r) return { ok: false, error: 'busy' };
+  return Object.assign({}, r, { cares: readCares_(ss, inScope, px, me) });
+}
+/** 可以交接給誰：登入名單上、範圍包含這位夥伴的幹部。不把信箱傳出去，用代碼 */
+function careTo_(ss, req, me, px, inScope, rows, one) {
+  const p = px.byId[req.pid];
+  if (!p || !inScope({ pid: p.id, name: p.name, hq: p.hq, br: p.br, area: p.area })) return { ok: false, error: 'no_permission' };
+  const sec = sessSecret_(), list = [];
+  readTab_(ss, '登入名單').forEach(u => {
+    const email = mailOf_(u); if (!email || mailKey_(email) === mailKey_(me.email)) return;
+    const o = meOf_(u, email, '', rows).me;
+    if (!o || !o.listedName || o.listedName === p.name || !scopeFn_(o)(p) || !(o.scope === '全區' || (o.role && !/部員|會員/.test(o.role)))) return;
+    list.push({ k: hash_(sec + email), name: safe_(o.listedName), role: o.role, email: email });
+  });
+  if (one) { const x = list.find(y => y.k === req.to); return x ? { ok: true, name: x.name, email: x.email } : { ok: false, error: 'bad_request' }; }
+  return { ok: true, to: list.map(x => ({ k: x.k, name: x.name, role: x.role })) };
+}
+function careDel_(ss, req, me, px, inScope) {
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
-    const sh = ss.getSheetByName('關懷紀錄'), row = Number(req.row) || 0;
-    if (!sh || row < 2 || row > sh.getLastRow()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
-    const r = sh.getRange(row, 1, 1, CARE_HEAD.length).getDisplayValues()[0];
-    if (String(r[1]).trim() !== String(req.name || '').trim() || String(r[8]).trim() !== String(req.at || '').trim()) return { ok: false, error: 'changed', cares: readCares_(ss, inScope) };
-    const mine = !!me.listedName && String(r[7]).trim() === safe_(me.listedName);
-    if (!(me.scope === '全區' || mine) || !inScope({ hq: r[2], br: r[3], area: r[4] })) return { ok: false, error: 'no_permission' };
+    const sh = ss.getSheetByName('關懷紀錄'), row = Number(req.row) || 0, changed = () => ({ ok: false, error: 'changed', cares: readCares_(ss, inScope, px, me) });
+    const c = careRows_(ss, px).find(x => x.row === row);
+    if (!sh || !c) return changed();
+    if (c.name !== String(req.name || '').trim() || c.at !== String(req.at || '').trim() || (req.rid && c.rid !== req.rid)) return changed();
+    const mine = !!me.listedName && c.by === safe_(me.listedName);
+    if (!(me.scope === '全區' || mine) || !inScope(c)) return { ok: false, error: 'no_permission' };
     sh.deleteRow(row);
+    SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
-  return { ok: true, cares: readCares_(ss, inScope) };
+  return { ok: true, cares: readCares_(ss, inScope, px, me) };
 }
 
 /**
- * 網站在某場活動打勾／取消打勾。req = { action:'checkin', d:'2026-12-28', ev:'四部區會', items:[{ name, area, on }] }
- * 只能登記自己範圍內、名單上有的人。
+ * 網站在某場活動打勾／取消打勾。
+ * req = { action:'checkin', eid:場次ID, d:'2026-12-28', ev:'四部區會', cid:這台裝置, items:[{ pid:人員ID, on, seq }] }
+ * 只能登記自己範圍內、名單上有的人。同一筆重複送不會重複寫；同一台裝置比較舊的操作晚到，不會蓋掉新的。
+ * 舊版網站沒有送 ID：用日期＋活動名稱、姓名＋地區對，對不出唯一一個就不寫。
  */
-function checkin_(ss, req, me, rows, inScope) {
-  const d = dateOf_(req.d), evN = x => String(x || '').replace(/\s+/g, ' ').trim(), ev = evN(req.ev).slice(0, 100).replace(/^[=+\-@\s]+/, '');
+function checkin_(ss, req, me, px, inScope) {
+  const d = dateOf_(req.d), ev = evN_(req.ev).slice(0, 100).replace(/^[=+\-@\s]+/, '');
   if (!d || !ev) return { ok: false, error: 'bad_event' };
+  const ex = evIndex_(ss), eid = String(req.eid || '');
+  if (eid && !ex.byId[eid] && eid !== oid_(d, ev)) return { ok: false, error: 'bad_event' };
+  const got = evOf_(ex, eid, d, ev);
+  if (got.amb) return { ok: false, error: '這一天有同名的活動，請重新整理網頁，選對時間再點' };
+  const e = got.e;
+  if (!evSee_(e, me, inScope)) return { ok: false, error: 'no_permission' };
   const items = (req.items || []).slice(0, 800);
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const cache = CacheService.getScriptCache(), sk = req.cid ? 'sq_' + hash_(req.cid + '|' + e.id) : '';
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
+  var out;
   try {
     let sh = ss.getSheetByName('出席紀錄');
     if (!sh) { sh = ss.insertSheet('出席紀錄'); sh.getRange(1, 1, 1, REC_HEAD.length).setValues([REC_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+    const C = cols_(sh, REC_IDS, true);
     const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
     const col = k => h.indexOf(k);
     const data = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, h.length).getDisplayValues() : [];
-    const key = (n, a) => n + '|' + norm_(a);
-    const have = {};
-    data.forEach((r, i) => { if (dateOf_(r[col('日期')]) === d && evN(r[col('活動')]) === ev) have[key(String(r[col('姓名')]).trim(), r[col('地區')])] = i + 2; });
-    const stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
-    const add = [], del = [];
-    let skipped = 0; const skippedNames = [];
-    const roster = rows.map(r => ({ name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) }));
+    const have = {}, fill = [];
+    data.forEach((r, i) => {
+      const g = k => String(r[col(k)] || '').trim(), d0 = dateOf_(g('日期')), e0 = g('場次ID');
+      if (e0 ? e0 !== e.id : evOf_(ex, '', d0, g('活動'), g('開始時間')).e.id !== e.id) return;
+      const pid = g('人員ID') || (who_(px, { name: g('姓名'), hq: g('本部'), br: g('支部'), area: g('地區') }).p || {}).id;
+      if (!pid) return;
+      (have[pid] = have[pid] || []).push(i + 2);
+      if (!g('人員ID') || !e0) fill.push([i + 2, pid]);
+    });
+    let last = {}; if (sk) try { last = JSON.parse(cache.get(sk) || '{}'); } catch (x) {}
+    const stamp = now_(), add = [], del = [], skippedNames = [], skippedIds = [];
+    let stale = 0;
     items.forEach(it => {
       const name = String(it.name || '').trim();
-      // 先用姓名＋地區對；本部、支部幹部名單上沒有地區，網站送來的是分組名稱，就改用「範圍內只有一位同名」來對
-      let p = roster.find(x => x.name === name && norm_(x.area) === norm_(it.area || ''));
-      if (!p) { const same = roster.filter(x => x.name === name && inScope(x)); if (same.length === 1) p = same[0]; }
-      if (!p || !inScope(p)) { skipped++; if (skippedNames.length < 30) skippedNames.push(name); return; }
-      const k = key(p.name, p.area);
-      if (it.on && !have[k]) {
-        const row = h.map(c => ({ '日期': d, '活動': ev, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': safe_(me.name) || me.email, '登記時間': stamp })[c] ?? '');
-        add.push(row); have[k] = -1;
-      } else if (!it.on && have[k] > 0) { del.push(have[k]); delete have[k]; }
+      let w = who_(px, { pid: it.pid, name: name, area: it.area || '' });
+      // 舊版網站：本部、支部幹部名單上沒有地區，送來的是分組名稱，就改用「範圍內只有一位同名」來對
+      if (!w.p && !w.amb && !it.pid) { const same = (w.none || []).filter(inScope); if (same.length === 1) w = { p: same[0] }; }
+      const p = w.p;
+      if (!p || !inScope(p)) { skippedNames.push(p ? p.name : name); skippedIds.push(it.pid || ''); return; }
+      const seq = Number(it.seq) || 0;
+      if (seq && last[p.id] > seq) { stale++; return; }
+      if (seq) last[p.id] = seq;
+      if (it.on && !have[p.id]) {
+        const v = { '日期': e.d, '活動': e.t, '姓名': p.name, '本部': p.hq, '支部': p.br, '地區': p.area, '登記人': safe_(me.name) || me.email, '登記時間': stamp, '人員ID': p.id, '場次ID': e.id, '開始時間': e.s || '' };
+        add.push([p.id, h.map(c => v[c] ?? '')]); have[p.id] = [];
+      } else if (!it.on && have[p.id]) {
+        have[p.id].forEach(r => del.push(r)); delete have[p.id];
+        for (let i = add.length - 1; i >= 0; i--) if (add[i][0] === p.id) add.splice(i, 1);
+      }
     });
+    // 這一場的舊列順手補上 ID（只填空格），再刪、再加
+    fill.slice(0, 60).forEach(([r, pid]) => { sh.getRange(r, C['人員ID']).setValue(pid); sh.getRange(r, C['場次ID']).setValue(e.id); });
     del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
-    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add);
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, h.length).setValues(add.map(x => x[1]));
+    if (!e.reg && /^[gz]/.test(e.id)) evPut_(ss, [e]);
+    SpreadsheetApp.flush();
+    if (sk) try { cache.put(sk, JSON.stringify(last), 21600); } catch (x) {}
     if (add.length || del.length) PropertiesService.getScriptProperties().setProperty('att_dirty', '1');
-    var out = { ok: true, added: add.length, removed: del.length, skipped: skipped, skippedNames: skippedNames, recs: readRecs_(ss, inScope) };
+    out = { ok: true, eid: e.id, at: Date.now(), added: add.length, removed: del.length, stale: stale, skipped: skippedNames.length, skippedNames: skippedNames.slice(0, 30), skippedIds: skippedIds };
+    out.recs = readRecs_(ss, inScope, px);
   } finally { lock.releaseLock(); }
-  attSummaryMaybe_(ss);
+  try { attSummaryMaybe_(ss); } catch (x) {}
   return out;
 }
+
 // 出席總表、個人出席表：點名鎖放開以後才重排；30 秒內最多一次，同時只有一個人在排（其他人直接略過，下次再排）
 function attSummaryMaybe_(ss) {
   const pr = PropertiesService.getScriptProperties();
@@ -501,36 +994,38 @@ function attSummaryMaybe_(ss) {
  */
 function rebuildAttSummary() { PropertiesService.getScriptProperties().setProperty('att_sum_at', String(Date.now())); PropertiesService.getScriptProperties().setProperty('att_dirty', '0'); attSummary_(SpreadsheetApp.getActiveSpreadsheet()); }
 function attSummary_(ss) {
-  const recs = readTab_(ss, '出席紀錄').map(r => ({ d: dateOf_(r['日期']), ev: String(pick_(r, ['活動'])).replace(/\s+/g, ' ').trim(), name: pick_(r, ['姓名']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']) })).filter(r => r.d && r.ev && r.name);
+  const px = pindex_(roster_(ss, readTab_(ss, '名單')));
+  const recs = recRows_(ss, px).map(r => ({ d: r.d, ev: r.ev, s: r.s, p: r.p, eid: r.eid, pid: r.pid, name: r.name, hq: r.unit.hq, br: r.unit.br, area: r.unit.area })).filter(r => r.ev);
   const g = {};
-  recs.forEach(r => { const k = r.d + '|' + r.ev; (g[k] = g[k] || []).push(r); });
-  const keys = Object.keys(g).sort().reverse();
-  try { personSheet_(ss, recs, keys); } catch (e) {}
-  const head = ['日期', '活動', '人數', '中清本部', '中興本部', '區級／其他', '出席名單（依地區）'];
+  recs.forEach(r => { (g[r.eid] = g[r.eid] || []).push(r); });
+  const sk = k => g[k][0].d + ' ' + (g[k][0].s || '') + ' ' + g[k][0].ev;
+  const keys = Object.keys(g).sort((a, b) => sk(b).localeCompare(sk(a)));
+  try { personSheet_(px.list, keys, g); } catch (e) { console.warn('個人出席表重排失敗：' + e); }
+  // 後面三欄是新加的，前面七欄的位置不變
+  const head = ['日期', '活動', '人數', '中清本部', '中興本部', '區級／其他', '出席名單（依地區）', '開始時間', '地點', '場次ID'];
   const rows = keys.map(k => {
     const rs = g[k], by = {};
     rs.forEach(r => { const u = r.area ? norm_(r.area) : r.br ? norm_(r.br) + '支部幹部' : r.hq ? norm_(r.hq) + '本部幹部' : '區幹部'; (by[u] = by[u] || []).push(r.name); });
     const n = h => rs.filter(r => norm_(r.hq) === h).length;
-    return [rs[0].d, rs[0].ev, rs.length, n('中清'), n('中興'), rs.length - n('中清') - n('中興'), Object.keys(by).map(u => u + '：' + by[u].join('、')).join('\n')];
+    return [rs[0].d, rs[0].ev, rs.length, n('中清'), n('中興'), rs.length - n('中清') - n('中興'), Object.keys(by).map(u => u + '：' + by[u].join('、')).join('\n'), rs[0].s || '', rs[0].p || '', k];
   });
   let sh = ss.getSheetByName('出席總表');
+  if (sh && sh.getMaxColumns() < head.length) sh.insertColumnsAfter(sh.getMaxColumns(), head.length - sh.getMaxColumns());
   if (!sh) { sh = ss.insertSheet('出席總表'); sh.setFrozenRows(1); sh.setColumnWidth(2, 240); sh.setColumnWidth(7, 520); }
   sh.clearContents();
   sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#1F4AA8').setFontColor('#ffffff');
-  if (rows.length) { sh.getRange(2, 1, rows.length, 1).setNumberFormat('@'); sh.getRange(2, 1, rows.length, head.length).setValues(rows).setVerticalAlignment('top'); sh.getRange(2, 7, rows.length, 1).setWrap(true); }
+  if (rows.length) { sh.getRange(2, 1, rows.length, 1).setNumberFormat('@'); sh.getRange(2, 8, rows.length, 3).setNumberFormat('@'); sh.getRange(2, 1, rows.length, head.length).setValues(rows).setVerticalAlignment('top'); sh.getRange(2, 7, rows.length, 1).setWrap(true); }
 }
 /**
  * 「個人出席表」分頁：名單上每人一列，右邊每場活動一欄（最新的在最左邊），有來就打 ✓。
  * 跟出席總表一樣，每次點名後整張重寫，不要手動改。最多放最近 150 場。
  */
-function personSheet_(ss, recs, keys) {
-  const roster = readTab_(ss, '名單').map(r => ({ name: pick_(r, ['姓名']), role: pick_(r, ['職務']), hq: pick_(r, ['本部']), br: pick_(r, ['支部']), area: pick_(r, ['地區']), grp: pick_(r, ['組', '組別']) })).filter(p => p.name);
-  const ev = keys.slice(0, 150), col = {}; ev.forEach((k, i) => { col[k] = i; });
-  const pk = (n, hq, br, area) => n + '|' + (area ? norm_(area) : '@' + norm_(br) + '@' + norm_(hq));
-  const hit = {};
-  recs.forEach(r => { const i = col[r.d + '|' + r.ev]; if (i === undefined) return; const k = pk(r.name, r.hq, r.br, r.area); (hit[k] = hit[k] || {})[i] = 1; });
-  const head = ['本部', '支部', '地區', '組', '姓名', '職務', '出席場數'].concat(ev.map(k => k.slice(5, 10).replace('-', '/') + ' ' + k.slice(11)));
-  const rows = roster.map(p => { const h = hit[pk(p.name, p.hq, p.br, p.area)] || {}; return [p.hq, p.br, p.area, p.grp, p.name, p.role, Object.keys(h).length].concat(ev.map((_, i) => h[i] ? '✓' : '')); });
+function personSheet_(roster, keys, g) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ev = keys.slice(0, 150), hit = {}, cnt = {};
+  ev.forEach((k, i) => { const l = g[k][0].d + '|' + g[k][0].ev; cnt[l] = (cnt[l] || 0) + 1; g[k].forEach(r => { if (r.pid) (hit[r.pid] = hit[r.pid] || {})[i] = 1; }); });
+  const head = ['本部', '支部', '地區', '組', '姓名', '職務', '出席場數'].concat(ev.map(k => { const e = g[k][0]; return e.d.slice(5).replace('-', '/') + ' ' + (cnt[e.d + '|' + e.ev] > 1 && e.s ? e.s + ' ' : '') + e.ev; }));
+  const rows = roster.filter(p => p.name).map(p => { const h = hit[p.id] || {}; return [p.hq, p.br, p.area, p.grp, p.name, p.role, Object.keys(h).length].concat(ev.map((_, i) => h[i] ? '✓' : '')); });
   let sh = ss.getSheetByName('個人出席表');
   if (!sh) { sh = ss.insertSheet('個人出席表'); }
   sh.clear();
@@ -613,8 +1108,8 @@ function appStatus_(ss, email) { try { const a = appRows_(ss).filter(x => x.emai
 function applySave_(ss, email, req) {
   const name = safe_(req.name, 20).replace(/\s/g, ''), unit = safe_(req.unit, 40), note = safe_(req.note, 100);
   if (!name) return { ok: false, error: 'bad_request' };
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
+  const lock = lock_(10000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     const sh = appSheet_(ss), all = appRows_(ss);
     const mine = all.filter(x => x.email === email).pop();
@@ -640,8 +1135,8 @@ const canApprove_ = me => me.scope === '全區' && String(me.role || '').split(/
 function appDecide_(ss, req, me, rows, ok) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
   const email = String(req.email || '').trim().toLowerCase();
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
+  const lock = lock_(10000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     const a = appRows_(ss).filter(x => x.email === email && x.st === '待審').pop();
     if (!a) return { ok: false, error: 'changed', apps: readApps_(ss, rows) };
@@ -723,8 +1218,8 @@ function backupNow(weekly) {
   const props = PropertiesService.getScriptProperties();
   const due = () => Date.now() - Number(props.getProperty('backup_at') || 0) >= 7 * 864e5;
   if (weekly === false && !due()) return '';
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return '';
+  const lock = lock_(1000);
+  if (!lock) return '';
   try {
     if (weekly === false && !due()) return '';
     props.setProperty('backup_at', String(Date.now()));
@@ -772,10 +1267,10 @@ function sheetId_(urlOrId) {
   return m ? m[1] : '';
 }
 
-function meetingsFor_(me, inScope, any) {
+function meetingsFor_(me, inScope, any, ttl) {
   let all;
   try {
-    all = cached_('meetings', 'meetings_v4', 300, any, readMeetings_);
+    all = cached_('meetings', 'meetings_v5', ttl || 300, any, readMeetings_);
   } catch (e) {
     return { error: String(e && e.message || e), list: [] };
   }
@@ -787,7 +1282,7 @@ function meetingsFor_(me, inScope, any) {
     const r = roles[roleKey_(monthOfHq[m.hq], m.hq, m.area, m.grp)] || {};
     return Object.assign({}, m, { mc: m.mc || r.mc || '', relax: m.relax || r.relax || '' });
   });
-  return { tabs: all.tabs, list: list };
+  return Object.assign({ tabs: all.tabs, list: list }, all.stale ? { stale: all.stale } : {});
 }
 
 function readMeetings_() {
@@ -842,6 +1337,7 @@ function readMeetings_() {
         date = Utilities.formatDate(base, TZ, 'yyyy-MM-dd');
       }
       list.push({
+        id: 'z' + hash_([t.y + '.' + ('0' + t.mo).slice(-2), norm_(hq), norm_(br), norm_(area), grp].join('|')),
         hq: hq, br: br, area: area, grp: grp, wd: wd, time: cell(r, iTime), date: date,
         guideT: cell(r, iGuide), guide: cell(r, off(iGuide, 1)), guideTel: cell(r, off(iGuide, 2)),
         goshoT: cell(r, iGosho), gosho: cell(r, off(iGosho, 1)), goshoTel: cell(r, off(iGosho, 2)),
@@ -867,8 +1363,8 @@ function meetRole_(ss, req, me, inScope) {
   if (!m || !inScope(m)) return { ok: false, error: 'no_permission' };
   const tab = (all.tabs || []).find(t => t.hq === m.hq);
   const month = tab ? tab.month : '';
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
     let sh = ss.getSheetByName('座談會擔當');
     if (!sh) { sh = ss.insertSheet('座談會擔當'); sh.getRange(1, 1, 1, ROLE_HEAD.length).setValues([ROLE_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
@@ -901,29 +1397,50 @@ function evRoleRows_(sh) {
   if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues().forEach((r, i) => { have[evRoleKey_(dutyDate_(r[0]), r[1])] = i + 2; });
   return have;
 }
-function readEvRoles_(ss) {
+const EVROLE_IDS = ['場次ID', '開始時間'];
+function readEvRoles_(ss, ex) {
   const sh = ss.getSheetByName('活動擔當');
   if (!sh || sh.getLastRow() < 2) return [];
-  const from = Utilities.formatDate(new Date(Date.now() - 31 * 864e5), TZ, 'yyyy-MM-dd');
-  return sh.getRange(2, 1, sh.getLastRow() - 1, 7).getDisplayValues().map(r => {
-    const o = { d: dutyDate_(r[0]), ev: String(r[1]).trim() };
+  ex = ex || evIndex_(ss);
+  const from = Utilities.formatDate(new Date(Date.now() - 31 * 864e5), TZ, 'yyyy-MM-dd'), C = cols_(sh, EVROLE_IDS, false);
+  return sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(7, sh.getLastColumn())).getDisplayValues().map((r, i) => {
+    const o = { row: i + 2, d: dutyDate_(r[0]), ev: String(r[1]).trim() };
     EVROLE_KEYS.forEach((k, j) => { o[k] = String(r[2 + j] || '').trim(); });
+    const g = k => C[k] ? String(r[C[k] - 1] || '').trim() : '';
+    // 以前比對名稱不看空白，這裡也一樣
+    const same = Object.keys(ex.byId).map(k => ex.byId[k]).filter(e => e.d === o.d && evRoleKey_(e.d, e.t) === evRoleKey_(o.d, o.ev));
+    if (g('場次ID')) o.eid = g('場次ID');
+    else { const m = same.length > 1 && g('開始時間') ? same.filter(e => e.s === g('開始時間')) : same; if (m.length === 1) o.eid = m[0].id; else if (m.length) { o.q = 1; o.amb = m; } }
+    if (o.eid && ex.byId[o.eid]) o.d = ex.byId[o.eid].d;
     return o;
   }).filter(o => o.d && o.ev && o.d >= from);
 }
-function evRolesSafe_(ss) { try { return { list: readEvRoles_(ss) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function evRolesSafe_(ss) { try { return { list: readEvRoles_(ss).map(o => { const x = Object.assign({}, o); delete x.amb; return x; }) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 function evRoleSave_(ss, req, me) {
-  const d = dateOf_(req.d), ev = safe_(req.ev, 80), f = req.fields || {};
-  if (!d || !ev) return { ok: false, error: 'bad_event' };
-  const hq = (ev.match(/^\s*([\u4e00-\u9fff]{1,6}?本部)/) || [])[1] || '';
-  if (me.scope !== '全區' && !(hq && norm_(me.hq) === norm_(hq))) return { ok: false, error: 'no_permission' };
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  const ex = evIndex_(ss), f = req.fields || {};
+  let e = req.eid ? ex.byId[String(req.eid)] : null;
+  if (req.eid && !e) return { ok: false, error: 'bad_event' };
+  if (!e) {
+    const d0 = dateOf_(req.d), t0 = safe_(req.ev, 80);
+    if (!d0 || !t0) return { ok: false, error: 'bad_event' };
+    const g = evOf_(ex, '', d0, t0);
+    if (g.amb) return { ok: false, error: '這一天有同名的活動，請重新整理網頁再填' };
+    e = g.e;
+  }
+  const hq = e.hq || (e.t.match(/^\s*([\u4e00-\u9fff]{1,6}?本部)/) || [])[1] || '';
+  if (me.scope !== '全區' && !(hq && hq !== '全區' && norm_(me.hq) === norm_(hq))) return { ok: false, error: 'no_permission' };
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
-    const sh = evRoleSheet_(ss), have = evRoleRows_(sh), k = evRoleKey_(d, ev);
-    const cur = have[k] ? sh.getRange(have[k], 1, 1, 7).getDisplayValues()[0] : null;
-    const vals = [d, ev].concat(EVROLE_KEYS.map((key, j) => f[key] === undefined ? (cur ? cur[2 + j] : '') : safe_(f[key], 40)), [(me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]);
-    if (cur) sh.getRange(have[k], 1, 1, vals.length).setValues([vals]); else sh.appendRow(vals);
+    const sh = evRoleSheet_(ss), C = cols_(sh, EVROLE_IDS, true), hit = readEvRoles_(ss, ex).find(o => o.eid === e.id), row = hit && hit.row;
+    // 沒送的欄位保留表上的內容：兩個人同時填不同格，不會互相清掉
+    const vals = [e.d, e.t].concat(EVROLE_KEYS.map(k => f[k] === undefined ? (hit ? hit[k] : '') : safe_(f[k], 40)), [(me.name || me.email) + ' ' + now_('MM/dd HH:mm')]);
+    const r = row || sh.getLastRow() + 1;
+    if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
+    sh.getRange(r, 1, 1, vals.length).setValues([vals]);
+    sh.getRange(r, C['場次ID']).setValue(e.id); sh.getRange(r, C['開始時間']).setValue(e.s || '');
+    if (!e.reg && /^[gz]/.test(e.id)) evPut_(ss, [e]);
+    SpreadsheetApp.flush();
     return { ok: true, evroles: evRolesSafe_(ss) };
   } finally { lock.releaseLock(); }
 }
@@ -961,10 +1478,9 @@ function dutySheet_() {
   let h = sh.getRange(1, 1, 1, DUTY_HEAD.length).getDisplayValues()[0].map(x => String(x).trim());
   if (DUTY_HEAD.slice(0, DUTY_HEAD.length - 1).some((k, i) => h[i] !== k)) {
     // 要換欄位：先拿鎖再重讀一次，避免兩個人同時登入換兩次
-    const lock = LockService.getScriptLock();
-    const mine = !lock.hasLock();
-    if (mine) lock.waitLock(20000);
-    try { h = migrateDuty_(sh); } finally { if (mine) lock.releaseLock(); }
+    const lock = holding_ ? null : lock_(20000);
+    if (!holding_) throw new Error('busy');
+    try { h = migrateDuty_(sh); } finally { if (lock) lock.releaseLock(); }
   }
   if (DUTY_HEAD.slice(0, DUTY_HEAD.length - 1).some((k, i) => h[i] !== k)) throw new Error('「創價班」分頁第一列的欄位跟網站要的不一樣（要是：' + DUTY_HEAD.join('｜') + '）');
   return sh;
@@ -1015,22 +1531,29 @@ function dutyDate_(s) {
   return best;
 }
 
+/** 這一列內容的代碼：存檔時對一下，不一樣就是別人改過了 */
+const dutyRev_ = r => hash_(DUTY_KEYS.map((k, j) => String(r[j] === undefined ? '' : r[j]).trim()).join('\u0001'));
 function readDuty_() {
   const sh = dutySheet_();
   if (sh.getLastRow() < 2) return [];
-  const v = sh.getRange(2, 1, sh.getLastRow() - 1, DUTY_HEAD.length).getDisplayValues();
+  const C = cols_(sh, ['場次ID'], false)['場次ID'];
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(DUTY_HEAD.length, C)).getDisplayValues();
   const from = Utilities.formatDate(new Date(Date.now() - 864e5), TZ, 'yyyy-MM-dd');
-  return v.map((r, i) => {
+  const list = v.map((r, i) => {
     const o = { row: i + 2 };
     DUTY_KEYS.forEach((k, j) => { o[k] = String(r[j] || '').trim(); });
-    o.d = dutyDate_(o.d);
+    o.d = dutyDate_(o.d); o.r = r;
+    if (C && String(r[C - 1]).trim()) o.eid = String(r[C - 1]).trim();
     return o;
   }).filter(o => o.d && o.ev && o.d >= from && !/^（範例）/.test(o.ev)).sort((a, b) => (a.d + a.time).localeCompare(b.d + b.time)).slice(0, 60);
+  const ex = list.some(o => !o.eid) ? evIndex_(SpreadsheetApp.getActiveSpreadsheet()) : null;
+  list.forEach(o => { if (!o.eid) { const g = evOf_(ex, '', o.d, o.ev, o.time); if (!g.amb && g.e.id.charAt(0) !== 'o') o.eid = g.e.id; } o.rev = dutyRev_(o.r); delete o.r; });
+  return list;
 }
 function dutyList_() { try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 function dutySafe_() {
   try { syncDutyCal_(false); } catch (e) { console.warn('行事曆同步失敗：' + e); }
-  try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; }
+  return dutyList_();
 }
 
 /**
@@ -1041,25 +1564,78 @@ function dutySafe_() {
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
 /** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
-function calEvents_(any) { return cached_('cal', 'cal_v3_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), 600, any, readCal_); }
+function calEvents_(any, ttl) { return cached_('cal', 'cal_v4_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), ttl || 600, any, readCal_); }
 function readCal_() {
-  const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
-  const cal = CalendarApp.getCalendarsByName(name)[0];
-  if (!cal) throw new Error('找不到行事曆「' + name + '」');
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31);
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 32);
+  const list = calFetch_(from, end).map(x => { const o = { id: x.id, d: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: x.hq }; if (x.ed !== x.d) o.ed = x.ed; return o; });
+  return { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm'), ts: Date.now() };
+}
+/** 讀日曆，配好場次ID、所屬本部，並記進「場次」分頁 */
+function calFetch_(from, end) {
+  const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
+  const cal = CalendarApp.getCalendarsByName(name)[0];
+  if (!cal) throw new Error('找不到行事曆「' + name + '」');
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), f = (d, p) => Utilities.formatDate(d, TZ, p);
+  const hqs = Object.keys(tabOnce_(ss, '名單').reduce((o, r) => { const h = pick_(r, ['本部']); if (/本部$/.test(h)) o[h] = 1; return o; }, {}));
   const list = cal.getEvents(from, end).map(e => {
     const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
     const us = t.indexOf('_');
     if (us > 0) { if (!p) p = t.slice(us + 1).trim(); t = t.slice(0, us).trim(); }
-    const all = e.isAllDayEvent();
-    return { d: Utilities.formatDate(e.getStartTime(), TZ, 'yyyy-MM-dd'), s: all ? '' : Utilities.formatDate(e.getStartTime(), TZ, 'HH:mm'), e: all ? '' : Utilities.formatDate(e.getEndTime(), TZ, 'HH:mm'), t: safe_(t, 80), p: safe_(p, 60) };
+    const all = e.isAllDayEvent(), st = e.getStartTime(), en = e.getEndTime(), d = f(st, 'yyyy-MM-dd');
+    t = safe_(t, 80);
+    // 標題裡只提到一個本部（不一定在最前面，例如「延期 中清本部…」）就算那個本部的；沒提到或兩個都有＝全區
+    const hit = hqs.length ? hqs.filter(h => t.indexOf(h) >= 0) : (t.match(/^[\u4e00-\u9fff]{1,6}?本部/) || []);
+    // 「只改這次之後」的重複活動，代碼後面會多 _R日期，拿掉才認得是同一個系列
+    const raw = String(e.getId() || ''), u = hash_(raw.replace(/_R\d{8}(T\d{6})?Z?(?=@|$)/, ''));
+    return { u: u, rec: !!e.isRecurringEvent(), oldKey: Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, raw)).slice(0, 10) + d.slice(5).replace('-', ''),
+      d: d, s: all ? '' : f(st, 'HH:mm'), e: all ? '' : f(en, 'HH:mm'), ed: f(all ? new Date(en.getTime() - 1000) : en, 'yyyy-MM-dd'), t: t, p: safe_(p, 60), hq0: hit.length === 1 ? hit[0] : '全區', src: '日曆', cal: u };
   });
-  return { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm') };
+  const cnt = {};
+  list.forEach(x => { const k = x.u + x.d; cnt[k] = (cnt[k] || 0) + 1; });
+  list.forEach(x => { x.id = 'g' + x.u + (x.rec ? '-' + x.d.slice(2).replace(/-/g, '') + (cnt[x.u + x.d] > 1 ? x.s.replace(':', '') : '') : ''); });
+  evMatch_(ss, list, f(from, 'yyyy-MM-dd'), f(end, 'yyyy-MM-dd'));
+  list.forEach(x => { x.hq = x.hqSet || x.hq0; });
+  return list;
 }
-function calSafe_(any) { try { return calEvents_(any); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+/** 跟「場次」分頁對：重複活動其中一次改期、單次活動改成重複，都沿用原本的場次ID；名稱或日期改了，把舊的記在曾用名稱 */
+function evMatch_(ss, list, from, end) {
+  const reg = evRows_(ss), byId = {}, used = {};
+  reg.forEach(r => { byId[r.id] = r; });
+  const hit = (x, r) => { x.id = r.id; x.r = r; used[r.id] = 1; };
+  list.forEach(x => { const r = byId[x.id]; if (r && !used[r.id] && (!x.rec || r.d === x.d)) hit(x, r); });
+  const gap = (a, b) => Math.abs(new Date(a + 'T00:00:00') - new Date(b + 'T00:00:00')) / 864e5;
+  const left = {}; list.forEach(x => { if (!x.r) (left[x.u] = left[x.u] || []).push(x); });
+  Object.keys(left).forEach(u => {
+    const free = () => reg.filter(r => r.cal === u && !used[r.id] && r.d >= from && r.d < end);
+    left[u].forEach(x => { const c = free().filter(r => r.d === x.d), r = c.find(y => y.s === x.s) || (c.length === 1 ? c[0] : null); if (r) hit(x, r); });
+    // 這個系列剛好少了一次、又多了一次，而且相差不到一週：當作那一次改期
+    const l = left[u].filter(x => !x.r), g = free();
+    if (l.length === 1 && g.length === 1 && gap(l[0].d, g[0].d) <= 6 && gap(l[0].d, end) > 3) hit(l[0], g[0]);
+  });
+  // 剩下的是新的；萬一 ID 已經被改期的那次用走，加上時間避免撞號
+  list.forEach(x => { if (!x.r) { while (byId[x.id] || used[x.id]) x.id += 'b'; used[x.id] = 1; } });
+  const put = [];
+  list.forEach(x => {
+    const r = x.r;
+    if (r) {
+      x.hqSet = r.hqSet; x.old = r.old.slice(); x.row = r.row;
+      if (evKey_(r.d, r.t) !== evKey_(x.d, x.t) && x.old.indexOf(evKey_(r.d, r.t)) < 0) x.old.push(evKey_(r.d, r.t));
+      if (['d', 's', 'e', 't', 'p', 'hq0', 'cal'].every(k => (r[k] || '') === (x[k] || ''))) return;
+    }
+    put.push(x);
+  });
+  if (put.length) withLock_(5000, () => {
+    // 等鎖的時候別人可能已經寫過：重讀一次列號
+    const now = {}; evRows_(ss).forEach(r => { now[r.id] = r.row; });
+    put.forEach(x => { x.row = now[x.id] || 0; });
+    evPut_(ss, put);
+  });
+}
+
+function calSafe_(any, ttl) { try { return calEvents_(any, ttl); } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 /** 集合時間：活動開始前 30 分鐘；總會提前 1 小時 30 分 */
 function gatherOf_(time, ev) {
   const m = String(time || '').match(/^\s*(\d{1,2})[:：](\d{2})/);
@@ -1071,82 +1647,94 @@ function gatherOf_(time, ev) {
 function syncDutyCal_(force) {
   const cache = CacheService.getScriptCache();
   if (!force && cache.get('duty_cal_sync')) return -1;
-  const name = setting_('行事曆名稱') || DUTY_CAL_NAME;
-  const cal = CalendarApp.getCalendarsByName(name)[0];
-  if (!cal) throw new Error('找不到行事曆「' + name + '」');
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return -1;
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear(), now.getMonth() + 2, 1);
+  const evs = calFetch_(start, end);
+  const lock = lock_(10000);
+  if (!lock) return -1;
   try {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const end = new Date(now.getFullYear(), now.getMonth() + 2, 1);
     const props = PropertiesService.getScriptProperties();
-    let seen = {};
-    try { seen = JSON.parse(props.getProperty('duty_cal_seen') || '{}'); } catch (e) { seen = {}; }
-    const sh = dutySheet_();
-    const have = {};
-    if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => { have[dutyDate_(r[0]) + '|' + String(r[2]).trim()] = 1; });
-    const rows = [];
-    cal.getEvents(start, end).forEach(e => {
-      const st = e.getStartTime(), d = Utilities.formatDate(st, TZ, 'yyyy-MM-dd');
-      const key = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, e.getId())).slice(0, 10) + d.slice(5).replace('-', '');
-      if (seen[key]) return;
-      seen[key] = d;
-      const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-      let ev = lines[0] || '', place = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
-      const us = ev.indexOf('_');
-      if (us > 0) { if (!place) place = ev.slice(us + 1).trim(); ev = ev.slice(0, us).trim(); }
-      ev = safe_(ev, 80); place = safe_(place, 60);
-      if (!ev || have[d + '|' + ev]) return;
-      have[d + '|' + ev] = 1;
-      const tm = e.isAllDayEvent() ? '' : Utilities.formatDate(st, TZ, 'HH:mm');
-      rows.push([d, tm, ev, place, gatherOf_(tm, ev)].concat(Array(DUTY_HEAD.length - 6).fill(''), ['自動（行事曆）']));
+    const load = k => { try { return JSON.parse(props.getProperty(k) || '{}'); } catch (e) { return {}; } };
+    const seen = load('duty_cal_seen'), seen2 = load('duty_cal_seen2'); // seen2 用場次ID記；seen 留著，退回上一版時還能用
+    const sh = dutySheet_(), C = cols_(sh, ['場次ID'], true)['場次ID'];
+    const have = {}, loose = {};
+    if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, C).getDisplayValues().forEach((r, i) => {
+      if (String(r[C - 1]).trim()) have[String(r[C - 1]).trim()] = 1;
+      else { const k = evKey_(dutyDate_(r[0]), r[2]); (loose[k] = loose[k] || []).push({ row: i + 2, time: String(r[1]).trim() }); }
+    });
+    const same = {}; evs.forEach(x => { const k = evKey_(x.d, x.t); same[k] = (same[k] || 0) + 1; });
+    const rows = [], ids = [];
+    evs.forEach(x => {
+      const k = evKey_(x.d, x.t), before = seen[x.oldKey];
+      seen[x.oldKey] = x.d;
+      if (seen2[x.id]) { seen2[x.id] = x.d; return; }
+      seen2[x.id] = x.d;
+      if (!x.t || have[x.id]) return;
+      // 表上已經有、但還沒有場次ID 的那一列：補上 ID
+      const l = loose[k] || [], i = l.findIndex(r => r.time === x.s), j = i >= 0 ? i : same[k] === 1 && l.length === 1 ? 0 : -1;
+      if (j >= 0) { sh.getRange(l[j].row, C).setValue(x.id); l.splice(j, 1); return; }
+      // 以前處理過、現在表上沒有＝被刪掉了，不要再加回來；同一天同名的另一場以前會漏掉，這裡補上
+      if (before && same[k] < 2) return;
+      rows.push([x.d, x.s, x.t, x.p, gatherOf_(x.s, x.t)].concat(Array(DUTY_HEAD.length - 6).fill(''), ['自動（行事曆）']));
+      ids.push(x.id);
     });
     const old = Utilities.formatDate(new Date(Date.now() - 62 * 864e5), TZ, 'yyyy-MM-dd');
-    Object.keys(seen).forEach(k => { if (seen[k] < old) delete seen[k]; });
+    [seen, seen2].forEach(o => Object.keys(o).forEach(k => { if (o[k] < old) delete o[k]; }));
     props.setProperty('duty_cal_seen', JSON.stringify(seen)); // 先記下來再寫表，記錄失敗就不會寫入
+    props.setProperty('duty_cal_seen2', JSON.stringify(seen2));
     if (rows.length) {
-      rows.sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]));
-      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+      const o = rows.map((r, i) => [r, ids[i]]).sort((a, b) => (a[0][0] + a[0][1]).localeCompare(b[0][0] + b[0][1])), r0 = sh.getLastRow() + 1;
+      const more = r0 + o.length - 1 - sh.getMaxRows(); if (more > 0) sh.insertRowsAfter(sh.getMaxRows(), more);
+      sh.getRange(r0, 1, o.length, DUTY_HEAD.length).setValues(o.map(x => x[0]));
+      sh.getRange(r0, C, o.length, 1).setValues(o.map(x => [x[1]]));
     }
+    SpreadsheetApp.flush();
     cache.put('duty_cal_sync', '1', 3600);
     return rows.length;
   } finally { lock.releaseLock(); }
 }
 
-/** 網站新增或修改一場：全區的人都可以；負責人可以改自己那一場 */
-function dutySave_(req, me) {
-  const f = req.fields || {};
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+/** 網站新增或修改一場：全區的人都可以；負責人可以改自己那一場。was.rev 跟表上不一樣＝別人改過，不覆蓋 */
+function dutySave_(ss, req, me) {
+  const f = req.fields || {}, was = req.was || {};
+  const lock = lock_(15000);
+  if (!lock) return { ok: false, error: 'busy' };
   try {
-    const sh = dutySheet_();
-    const row = Number(req.row) || 0;
+    const sh = dutySheet_(), changed = () => ({ ok: false, error: 'changed', duty: dutyList_() });
+    let row = Number(req.row) || 0;
     let cur = null;
-    if (row >= 2 && row <= sh.getLastRow()) cur = sh.getRange(row, 1, 1, DUTY_HEAD.length).getDisplayValues()[0];
-    if (row && (!cur || dutyDate_(cur[0]) !== dateOf_(req.was && req.was.d) || String(cur[2]).trim() !== String(req.was && req.was.ev || '').trim())) return { ok: false, error: 'changed', duty: dutyList_() };
+    const all = row && sh.getLastRow() >= 2 ? sh.getRange(2, 1, sh.getLastRow() - 1, DUTY_HEAD.length).getDisplayValues() : [];
+    if (row) {
+      const same = r => was.rev ? dutyRev_(r) === was.rev : dutyDate_(r[0]) === dateOf_(was.d) && String(r[2]).trim() === String(was.ev || '').trim();
+      cur = all[row - 2];
+      // 上面有人加、刪一列，列號會跑掉：內容完全一樣的那一列才是它
+      if (was.rev && (!cur || !same(cur))) { const hits = all.map((r, i) => i).filter(i => same(all[i])); if (hits.length === 1) { row = hits[0] + 2; cur = all[hits[0]]; } }
+      if (!cur || !same(cur)) return changed();
+    }
     const isLead = cur && me.listedName && String(cur[5]).trim() === me.listedName;
     if (me.scope !== '全區' && !isLead) return { ok: false, error: 'no_permission' };
     if (req.del) {
       if (!cur || me.scope !== '全區') return { ok: false, error: 'no_permission' };
-      sh.deleteRow(row);
+      sh.deleteRow(row); SpreadsheetApp.flush();
       return { ok: true, duty: dutyList_() };
     }
     // 舊畫面沒送的欄位：保留表上原本的內容，不清空
     if (cur) DUTY_KEYS.forEach((k, j) => { if (f[k] === undefined) f[k] = cur[j]; });
     const d = dateOf_(f.d), ev = safe_(f.ev, 80);
     if (!d || !ev) return { ok: false, error: 'bad_event' };
-    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')];
+    const vals = [d, safe_(f.time, 20), ev, safe_(f.place, 60), safe_(f.gather, 20) || gatherOf_(f.time, ev), safe_(f.lead, 40), safe_(f.s1, 100), safe_(f.s2, 100), safe_(f.s3, 100), safe_(f.note, 200), (me.name || me.email) + ' ' + now_('MM/dd HH:mm')];
     if (cur) sh.getRange(row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
+    SpreadsheetApp.flush();
     return { ok: true, duty: dutyList_() };
   } finally { lock.releaseLock(); }
 }
 
 /** 在「登入名單」記下最後登入時間和次數（空白＝還沒登入成功過） */
 function markLogin_(ss, idx) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
+  const lock = lock_(5000);
+  if (!lock) return;
   try {
     const sh = ss.getSheetByName('登入名單');
     const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
