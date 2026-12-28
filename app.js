@@ -79,7 +79,7 @@ function applyLive(j) {
       const k = p.br ? strip(p.br) + '支部幹部' : p.hq ? strip(p.hq) + '本部幹部' : '區幹部';
       a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1, staff: p.br ? 3 : p.hq ? 2 : 1 });
     } else if (!a) { const k = strip(p.area) || '未分'; a = extra[k] || (extra[k] = { hq: p.hq, br: strip(p.br), name: k, head: '', vice: [], people: [], extra: 1 }); }
-    a.people.push({ ar0: p.area || '', name: p.name, role: p.role || '部員', leader: isLeader(p.role), group: p.group || '', talent: p.talent || '', age: p.age || '', tel: p.tel || '', h: p.h || null, month: p.month || 0, prev: p.prev || 0 });
+    a.people.push({ id: p.id || '', ar0: p.area || '', name: p.name, role: p.role || '部員', leader: isLeader(p.role), group: p.group || '', talent: p.talent || '', age: p.age || '', tel: p.tel || '', h: p.h || null, month: p.month || 0, prev: p.prev || 0 });
   });
   const ex = Object.values(extra);
   ex.filter(a => a.staff).sort((x, y) => x.staff - y.staff).reverse().forEach(a => areas.unshift(a));
@@ -90,17 +90,18 @@ function applyLive(j) {
   });
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
-  auth.state = 'in'; auth.me = me; auth.err = '';
+  auth.state = 'in'; auth.me = me; auth.err = ''; auth.v = j.v || 1; auth.evx = Array.isArray(j.evx) ? j.evx : [];
+  auth.names = {}; j.people.forEach(p => { auth.names[p.name] = (auth.names[p.name] || 0) + 1; });
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
   auth.goals = j.goals || null; auth.kyodai = /^https:\/\//.test(j.kyodai || '') ? j.kyodai : '';
   auth.apps = Array.isArray(j.apps) ? j.apps : null; auth.admin = !!j.admin; auth.docAdmin = 'admin' in j ? !!j.admin : j.me.scope === '全區'; auth.fresh = j.fresh || null; auth.trend = j.trend || null;
-  auth.recs = Array.isArray(j.recs) ? j.recs : null;
+  auth.recs = Array.isArray(j.recs) ? j.recs : null; auth.recsAt = j.at || 0;
 }
 if (LIVE) {
   areas.forEach(a => { a.people = []; a.groups = 0; });
   role = { id: 'guest', lvl: 0, label: '請先登入', name: '夥伴', title: '台中中區', scope: () => true };
-  try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c && Date.now() - c.at < 50 * 60e3) { applyLive(c.data); auth.tok = c.tok; } } catch (e) {}
+  try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c && Date.now() - c.at < 50 * 60e3) { applyLive(c.data); auth.tok = c.tok; setTimeout(() => { restorePend(); syncAll(true); }, 0); } } catch (e) {}
   // 這支手機之前登入過：用記住的登入證直接進來（後台每次都會重查登入名單）
   if (auth.state !== 'in') { let s0 = ''; try { s0 = localStorage.getItem('zq_sess') || ''; } catch (e) {} if (s0) setTimeout(() => signIn(s0, true), 0); }
 }
@@ -137,7 +138,7 @@ async function signIn(token, remembered) {
       if (j.sess) { token = j.sess; try { localStorage.setItem('zq_sess', j.sess); } catch (e) {} }
       try { sessionStorage.setItem('zq_live', JSON.stringify({ at: Date.now(), data: j, tok: token })); } catch (e) {}
       auth.perf = { all: performance.now() - t0, srv: j.ms || 0 };
-      applyLive(j); applyMeetings(j.meetings); auth.tok = token; ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
+      applyLive(j); applyMeetings(j.meetings); auth.tok = token; syncSt.at = Date.now(); syncSt.err = ''; restorePend(); ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
       setTimeout(() => afterLogin(token), 300);
     }
   } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請確認網路後再試一次。'; auth.retry = () => signIn(token, remembered); }
@@ -150,7 +151,7 @@ async function afterLogin(token) {
     const j = await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, action: 'after' }) })).json();
     if (!j.ok || !live() || auth.tok !== token) return;
     let same = true;
-    const upd = (k, f) => { if (j[k] && !j[k].error && JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; same = false; } };
+    const upd = (k, f) => { if (j[k] && !j[k].error && !(k === 'cal' && auth.cal && auth.cal.ts > j[k].ts) && JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; same = false; } };
     upd('meetings', 'meet'); upd('cal', 'cal'); upd('duty', 'duty');
     if (same) return;
     applyMeetings(auth.meet);
@@ -160,18 +161,23 @@ async function afterLogin(token) {
   } catch (e) {}
 }
 function signOut() {
+  const n = attPend();
+  if (n && !confirm(`還有 ${n} 筆點名沒存好。現在登出，它們會留在這台手機，下次用同一個帳號登入再接著存。確定登出？`)) return;
+  savePend(); leaving = true;
   try { sessionStorage.removeItem('zq_live'); localStorage.removeItem('zq_sess'); } catch (e) {}
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   location.reload();
 }
 const inLine = /\bLine\//i.test(navigator.userAgent);
+// 從哪一頁進來，就講清楚登入後要做什麼；登入完會留在原本那一頁
+const GATE_T = { calendar: '登入查看活動', attend: '登入開始點名', meetings: '登入查看座談會', encourage: '登入看鼓勵名單', files: '登入看傳達事項', sokaban: '登入看執勤表' };
 const gate = () => {
   if (!LIVE || live()) return '';
   const a = auth.applyFor;
   const body = auth.state === 'loading' ? `<p class="loadrow"><i class="spin" aria-hidden="true"></i><span id="loadMsg" role="status">${auth.slow ? '還在讀名單，請再等一下…' : '登入中，正在讀你的名單…'}</span></p>`
     : inLine ? `<p style="margin:0 0 10px;font-size:14px;font-weight:700">LINE 裡面不能用 Google 登入，請改用手機的瀏覽器打開。</p><a class="btn" style="display:flex;justify-content:center;align-items:center" href="${esc(siteUrl('&t=' + Date.now() + (location.hash || '#home')))}">用瀏覽器打開</a>`
     : `${auth.err ? `<p role="alert" style="margin:0 0 12px;color:var(--r);font-size:14px;font-weight:700;overflow-wrap:anywhere">${esc(auth.err)}</p>` : ''}${auth.retry ? '<button class="btn" id="signRetry" style="width:100%;margin-bottom:12px">再試一次</button>' : ''}${a ? '<p style="margin:0 0 8px;font-size:14px"><b>選錯帳號了嗎？</b>按這裡換一個 Google 帳號：</p>' : ''}<div id="gbtn" style="min-height:44px"></div>${a && a.st !== '待審' && a.st !== '拒絕' ? '<p style="margin:14px 0 0;font-size:14px">帳號沒錯的話，填下面的申請，區幹部核准後就能進來。</p>' : ''}${applyBox()}`;
-  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">登入看你的名單</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${body}</div>`;
+  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">${esc(GATE_T[(location.hash || '#home').slice(1)] || '登入看你的名單')}</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${body}</div>`;
 };
 // 不在登入名單：可以直接送出申請，區級在網站上核准
 const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st === '待審') return '<p style="margin:10px 0 0;font-size:14px;font-weight:700;color:var(--b)">你的申請已經送出，區幹部核准後，再按一次登入就能進來。</p>'; if (a.st === '拒絕') return ''; return `<form id="applyForm" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">申請開通</b>
@@ -179,46 +185,138 @@ const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st ==
   <input name="unit" maxlength="40" placeholder="本部／支部／地區，例如 中清本部 同榮支部 洲際地區" aria-label="單位" class="search" style="margin:0">
   <input name="note" maxlength="100" placeholder="職務或想說的話（可不填）" aria-label="說明" class="search" style="margin:0">
   <button class="btn" type="submit">送出申請</button></form>`; };
+/* ---------- 共用：呼叫後台、暫存 ---------- */
+// 後台第 2 版起，每個人有人員ID（p.id）、每場活動有場次ID（ev.id）；還沒更新的後台退回用姓名＋地區、日期＋名稱
+const v2 = () => live() && auth.v >= 2;
+async function api(body, ms) {
+  const ac = new AbortController(), h = setTimeout(() => ac.abort(), ms || 45e3);
+  try { return await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)), signal: ac.signal })).json(); }
+  finally { clearTimeout(h); }
+}
+// 重新整理網頁會先用這份暫存：後台回了新資料就要一起更新，不然會跳回舊的
+const saveLive = patch => { try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { Object.assign(c.data, patch); sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} };
+const errTxt = e => /token|expired/.test(e) ? '登入過期了，請登出再登入一次' : e === 'busy' ? '現在很多人在用，請再按一次' : e === 'changed' ? '資料剛被更新，已換成最新的，請再看一次' : e === 'no_permission' ? '你沒有這個權限' : '沒存到（' + e + '）';
+
+/* ---------- 認人、認場次 ---------- */
+const evN = t => String(t || '').replace(/\s+/g, ' ').trim();
+// 一位夥伴的代號：有人員ID 就用它，同名也不會混在一起
+const pk = p => p.id || p.name + '|' + strip(p.ar0 ?? p.area);
+const recP = r => v2() ? r.pid || '' : r.name + '|' + strip(r.area);
+const recE = r => v2() ? r.eid : r.d + '|' + evN(r.ev);
+const evId = (id, d, t) => v2() && id ? id : d + '|' + evN(t);
+const findP = key => myPeople().find(p => pk(p) === key);
+// 範圍裡有同名的人：名字旁邊加上地區、組別
+const twinTag = p => (auth.names || {})[p.name] > 1 ? ` <span class="tag g" style="white-space:normal">${esc([aName(strip(p.ar0 || p.area)), p.group].filter(Boolean).join('・'))}</span>` : '';
+
 /* ---------- 出席紀錄（每場活動打勾） ---------- */
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-const fromServer = () => live() && Array.isArray(auth.recs);
-const recs = () => fromServer() ? auth.recs : store.get('recs', []);
-// 本部、支部幹部名單上沒有地區：紀錄的地區是空的，畫面上的分組叫「○○幹部」
-const evN = t => String(t || '').replace(/\s+/g, ' ').trim();
-const sameP = (r, name, area) => r.name === name && (strip(r.area) === strip(area) || (!r.area && /幹部$/.test(area || '')));
-const recsOf = (name, area) => recs().filter(r => sameP(r, name, area)).sort((a, b) => b.d.localeCompare(a.d));
-const monthCnt = (p, area) => (p.month || 0) + recsOf(p.name, area).filter(r => r.d.startsWith(thisMonth())).length;
 const mdS = s => +s.slice(5, 7) + '/' + +s.slice(8, 10);
-// 關懷紀錄：登入後從試算表「關懷紀錄」來；這個月有紀錄就算已關心
-const caresOf = p => (auth.cares || []).filter(c => c.name === p.name && strip(c.area) === strip(p.ar0 ?? p.area)).sort((a, b) => (b.d + b.at).localeCompare(a.d + a.at));
+const fromServer = () => live() && Array.isArray(auth.recs);
+// 後台確認過的紀錄，再疊上這台手機還沒存好的勾：畫面永遠是最後一次按的樣子，背景更新也蓋不掉
+let recVer = 0, recMemo = null;
+const attQ = new Map();
+function recIx() {
+  const src = fromServer() ? auth.recs : null;
+  if (recMemo && recMemo.src === src && recMemo.ver === recVer) return recMemo;
+  const ops = new Map(), list = [], byP = new Map(), byE = new Map(), put = (m, k, r) => { const l = m.get(k); if (l) l.push(r); else m.set(k, [r]); };
+  if (src) attQ.forEach((q, id) => q.ops.forEach((o, k) => ops.set(id + '\u0001' + k, { q, o })));
+  const add = r => { list.push(r); put(byE, recE(r), r); const k = recP(r); if (k && !r.x) put(byP, k, r); };
+  (src || store.get('recs', [])).forEach(r => { const k = recE(r) + '\u0001' + recP(r), x = ops.get(k); if (x) { ops.delete(k); if (!x.o.on) return; } add(r); });
+  ops.forEach(({ q, o }) => { if (o.on) add({ d: q.ev.ds, ev: q.ev.t, s: q.ev.s, p: q.ev.p, eid: q.ev.id, pid: o.p.id, name: o.p.name, area: o.p.area }); });
+  byP.forEach(l => l.sort((a, b) => b.d.localeCompare(a.d) || String(b.s || '').localeCompare(String(a.s || ''))));
+  return (recMemo = { src, ver: recVer, list, byP, byE });
+}
+const recs = () => recIx().list;
+const recsOf = p => recIx().byP.get(pk(p)) || [];
+const recsAt = id => recIx().byE.get(id) || [];
+
+/* ---------- 出席計算：全站都用這一份 ----------
+ * 一個月有沒有出席＝學會系統匯入有次數，或網站上有點名，其中一個有就算。
+ * 匯入檔只有月份總次數，看不出跟網站點名是不是同一場，所以次數分開列，不相加。
+ * 人數＝有出席的人；人次＝每場來的人加起來；場次＝活動場數。 */
+const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
+const thisMonthStr = thisMonth;
+const prevMonth = () => { const d = new Date(today.getFullYear(), today.getMonth() - 1, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const impCnt = (p, m) => { const i = auth.trend && auth.trend.months ? auth.trend.months.indexOf(m) : -1; return (i >= 0 && p.h ? p.h[i] : 0) || (m === thisMonth() ? p.month : m === prevMonth() ? p.prev : 0) || 0; };
+const attOf = (p, m) => { const imp = impCnt(p, m), web = recsOf(p).filter(r => r.d.startsWith(m)).length; return { imp, web, yes: imp > 0 || web > 0 }; };
+const attNow = p => attOf(p, thisMonth());
+const attTxt = a => a.imp && a.web ? `系統 ${a.imp} 次・點名 ${a.web} 次` : a.imp ? `系統 ${a.imp} 次` : a.web ? `點名 ${a.web} 次` : '0 次';
+// 每個月資料的狀態（後台看實際匯入的內容判斷，不會因為有一筆點名就當作完整）
+const MST = { full: ['🟢', '已完整匯入'], part: ['🟡', '匯入不完整'], web: ['🟡', '僅有網站點名'], none: ['🔴', '尚未匯入'], now: ['⚪', '本月進行中'] };
+function monthInfo() {
+  const T = live() && auth.trend; if (!T || !T.months) return [];
+  if (Array.isArray(T.info)) return T.info;
+  const have = new Set(T.have || []), web = new Set(recs().map(r => r.d.slice(0, 7)));
+  return T.months.map(m => ({ m, st: m === thisMonth() ? 'now' : have.has(m) ? 'full' : web.has(m) ? 'web' : 'none', on: '', why: '' }));
+}
+const monthSt = m => (monthInfo().find(x => x.m === m) || { st: 'none' }).st;
+const prevFull = () => !live() || monthSt(prevMonth()) === 'full';
+
+/* ---------- 關懷紀錄：登入後從試算表「關懷紀錄」來；這個月有紀錄就算已關心 ---------- */
 const isMark = c => c.kind === '失聯' || c.kind === '恢復';
+let careMemo = null;
+function careIx() {
+  if (careMemo && careMemo.src === auth.cares) return careMemo.m;
+  const m = new Map(), l = auth.cares || [];
+  // 舊後台沒有約定狀態：同一位幹部後來沒有再寫過，他約的日期就還有效
+  const last = {}, k = c => (c.pid || c.name + '|' + strip(c.area)) + '|' + c.by;
+  l.forEach(c => { if (!isMark(c) && !c.rid) { const o = last[k(c)]; if (!o || (c.d + c.at) >= (o.d + o.at)) last[k(c)] = c; } });
+  l.forEach(c => {
+    if (c.next && !c.rem) { c.rem = last[k(c)] === c ? 'open' : 'done'; c.own = c.by; if (auth.me && c.by === auth.me.name) c.mine = 1; }
+    if (c.x) return; // 分不出是哪一位同名的，等核對
+    const key = v2() ? c.pid : c.name + '|' + strip(c.area), a = m.get(key); if (a) a.push(c); else m.set(key, [c]);
+  });
+  m.forEach(a => a.sort((x, y) => (y.d + y.at).localeCompare(x.d + x.at) || y.row - x.row));
+  careMemo = { src: auth.cares, m };
+  return m;
+}
+const caresOf = p => careIx().get(pk(p)) || [];
 const isLost = p => { const c = caresOf(p).filter(isMark).sort((a, b) => b.at.localeCompare(a.at) || b.row - a.row)[0]; return !!c && c.kind === '失聯'; };
 const skipKey = p => p.name + '|' + strip(p.ar0 ?? p.area);
-const skipped = p => store.get('skip5', {})[skipKey(p)] === thisMonthStr();
-const caredNow = p => { if (live() && auth.cares) { const m = thisMonthStr(); return caresOf(p).some(c => !isMark(c) && c.d.slice(0, 7) === m); } return !!store.get('cared', {})[p.name + p.area]; };
-const thisMonthStr = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
-const needCare = p => !p.leader && (live() ? !p.month && !p.prev : p.last > 14);
+const skipped = p => { const s = store.get('skip5', {}), m = thisMonth(); return s[pk(p)] === m || s[skipKey(p)] === m; };
+const setSkip = (p, on) => { const s = store.get('skip5', {}); delete s[skipKey(p)]; if (on) s[pk(p)] = thisMonth(); else delete s[pk(p)]; store.set('skip5', s); };
+const caredNow = p => { if (live() && auth.cares) { const m = thisMonth(); return caresOf(p).some(c => !isMark(c) && c.d.slice(0, 7) === m); } return !!store.get('cared', {})[p.name + p.area]; };
+// 約定：跟著對象和負責人走，別人寫紀錄不會讓它消失
+const openRem = p => caresOf(p).filter(c => c.rem === 'open');
+const remKey = c => c.rid || 'r' + c.row;
+const careDue = p => openRem(p).some(c => c.mine && c.next <= ymd(today));
+const otherRem = p => openRem(p).filter(c => !c.mine && c.next >= ymd(today)); // 別的幹部已經約好、還沒過期
 // 目標跟著人：最新一筆有寫目標的紀錄
 const goalsOf = p => caresOf(p).find(c => c.g1 || c.g2) || null;
-const careDue = p => { const cs = caresOf(p).filter(x => !isMark(x)), c = cs.find(x => x.next); return !!c && c.next <= ymd(today) && !cs.some(x => (x.d + x.at) > (c.d + c.at)); };
+
+/* 關懷人數的定義（首頁、鼓勵頁、開會報告都用這一份）
+ * 應關心：部員，這個月和上個月都查不到出席　已關心：其中這個月有寫紀錄的　待關心：應關心減已關心
+ * 建議聯絡：待關心裡，扣掉本月略過、失聯、別的幹部已經約好的 */
+const needCare = p => !p.leader && (live() ? !attNow(p).yes && !attOf(p, prevMonth()).yes : p.last > 14);
+function careStats(pool) {
+  const need = pool.filter(needCare), cared = need.filter(caredNow), pend = need.filter(p => !caredNow(p));
+  const why = p => isLost(p) ? 'lost' : skipped(p) ? 'skip' : otherRem(p).length && !careDue(p) ? 'other' : '';
+  const out = { need, cared, pend, sug: [], lost: 0, skip: 0, other: 0 };
+  pend.forEach(p => { const w = why(p); if (w) out[w]++; else out.sug.push(p); });
+  return out;
+}
+const lapsedH = h => { const L = h.length - 1; return h.slice(0, L - 1).filter(Boolean).length >= 2 && !h[L - 1] && !h[L]; };
+const noAttTxt = () => prevFull() ? '兩個月沒出席' : `查無出席・${+prevMonth().slice(5)}月資料待補`;
 // 鼓勵頁先挑 5 位：下次聯絡到期 → 下一層幹部（區→本部→支部→地區）→ 常出席的；地區幹部：到期 → 以前常來最近沒來 → 兩個月沒出席 → 常出席
 function pickFive(pool) {
   const me = auth.me || {}, sc = me.scope || '地區';
-  const T = trendData(), hh = p => { const t = T && T.ppl.find(x => x.name === p.name && x.area === p.area); return t ? t.hh : [0, 0, 0, 0, (p.prev || 0), (p.month || 0)]; };
+  const T = trendData(), hm = new Map(T ? T.ppl.map(x => [pk(x), x.hh]) : []), hh = p => hm.get(pk(p)) || [0, 0, 0, 0, attOf(p, prevMonth()).yes ? 1 : 0, attNow(p).yes ? 1 : 0];
   const sum = p => hh(p).reduce((a, b) => a + b, 0);
   const lastCare = p => { const c = caresOf(p)[0]; return c ? c.d : ''; };
-  const ok = pool.filter(p => p.name !== me.name && !isLost(p) && !skipped(p) && (careDue(p) || !caredNow(p)));
+  const isMe = p => v2() && me.pid ? p.id === me.pid : p.name === me.name;
+  const ok = pool.filter(p => !isMe(p) && !isLost(p) && !skipped(p) && (careDue(p) || (!caredNow(p) && !otherRem(p).length)));
   const staffOf = p => (areas.find(a => a.name === p.area && (!a.br || strip(a.br) === strip(p.br))) || {}).staff || 0;
   const nextLv = p => p.leader && (sc === '全區' ? staffOf(p) === 2 : sc === '本部' ? staffOf(p) === 3 : sc === '支部' ? !staffOf(p) && /地區/.test(p.role) : false);
-  const lapsed = p => { const h = hh(p), L = h.length - 1; return h.slice(0, L - 1).filter(Boolean).length >= 2 && !h[L - 1] && !h[L]; };
-  const often = p => { const h = hh(p), L = h.length - 1; return [h[L - 2], h[L - 1], h[L]].filter(Boolean).length >= 2 || !!(p.month && p.prev); };
-  const steps = sc === '地區' ? [['下次聯絡到了', careDue], ['以前常來、最近沒來', lapsed], ['兩個月沒出席', needCare], ['常出席', often]]
-    : [['下次聯絡到了', careDue], [{ '全區': '本部幹部', '本部': '支部幹部', '支部': '地區幹部' }[sc] || '下一層幹部', nextLv], ['常出席', often], ['以前常來、最近沒來', lapsed], ['兩個月沒出席', needCare]];
+  const lapsed = p => prevFull() && lapsedH(hh(p)); // 上個月資料沒匯入，就不能說他最近沒來
+  const often = p => { const h = hh(p), L = h.length - 1; return [h[L - 2], h[L - 1], h[L]].filter(Boolean).length >= 2; };
+  const no2 = noAttTxt();
+  const steps = sc === '地區' ? [['下次聯絡到了', careDue], ['以前常來、最近沒來', lapsed], [no2, needCare], ['常出席', often]]
+    : [['下次聯絡到了', careDue], [{ '全區': '本部幹部', '本部': '支部幹部', '支部': '地區幹部' }[sc] || '下一層幹部', nextLv], ['常出席', often], ['以前常來、最近沒來', lapsed], [no2, needCare]];
   const out = [], seen = new Set();
-  steps.forEach(([why, f]) => { if (out.length >= 5) return; ok.filter(p => !seen.has(p.name + '|' + p.area) && f(p)).sort((a, b) => lastCare(a).localeCompare(lastCare(b)) || (f === often ? sum(b) - sum(a) : 0) || a.name.localeCompare(b.name, 'zh-Hant')).slice(0, 5 - out.length).forEach(p => { seen.add(p.name + '|' + p.area); out.push(Object.assign({ why }, p)); }); });
+  steps.forEach(([why, f]) => { if (out.length >= 5) return; ok.filter(p => !seen.has(pk(p)) && f(p)).sort((a, b) => lastCare(a).localeCompare(lastCare(b)) || (f === often ? sum(b) - sum(a) : 0) || a.name.localeCompare(b.name, 'zh-Hant')).slice(0, 5 - out.length).forEach(p => { seen.add(pk(p)); out.push(Object.assign({ why }, p)); }); });
   return out;
 }
-const careTag = p => live() ? `<span class="tag r" style="display:inline-block;margin-top:4px">兩個月沒出席</span>` : `<span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span>`;
+const careTag = p => live() ? `<span class="tag ${prevFull() ? 'r' : 'y'}" style="display:inline-block;margin-top:4px;white-space:normal">${esc(noAttTxt())}</span>` : `<span class="tag ${p.last > 20 ? 'r' : 'g'}" style="display:inline-block;margin-top:4px">${p.last} 天沒聯絡</span>`;
 const hasT = (p, t) => (p.talent || '').includes(t);
 /* 姓名搜尋：張* 找姓張的、張啓* 找張啓開頭、張*洋 找張開頭洋結尾；? 代表一個字；沒有 * 就找包含這幾個字的。常見異體字（啟啓、台臺…）互相找得到 */
 const VAR = '啟啓啔唘|台臺|峰峯|群羣|恆恒|為爲|衛衞|晉晋|沖冲|涼凉|況况|岳嶽|豐豊|吳呉吴|黃黄|溫温|戶户戸|錄録|鄉鄕|雙双|學斈|繡綉|珊姍|妍姸|錚鉦|裡裏|著着|峻埈|偉瑋|強强|眾衆|污汙|麵麪|館舘|筍笋|卻却|濬浚|煇輝|淨凈|嘆歎|勛勳|喆哲|堃坤|昇陞|詠咏|韻韵|曉暁|鐵鉄|龍竜|國国|劉刘|陳陈|張张|楊杨|許许|鄭郑|謝谢|賴赖|蔡蔡|葉叶|蕭萧|羅罗|顏顔|鍾鐘|邱丘|游遊|涂塗';
@@ -240,14 +338,26 @@ const md = d => (d.getMonth() + 1) + '/' + d.getDate();
 const monday = d => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 const wk0 = monday(today);
 const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const evHq = t => t.startsWith('中清本部') ? '中清本部' : t.startsWith('中興本部') ? '中興本部' : '全區';
+// 所屬本部：後台有給就用後台的；沒有才看標題提到哪個本部（不限開頭，「延期 中清本部…」也認得；兩個都有算全區）
+const evHq = t => { const a = t.includes('中清本部'), b = t.includes('中興本部'); return a && !b ? '中清本部' : b && !a ? '中興本部' : '全區'; };
 const evColor = h => h === '中清本部' ? B : h === '中興本部' ? R : Y;
-const events = D.events.map(([d, s, e, t, p]) => ({ d: parseD(d), s, e, t, p, hq: evHq(t) }));
+const events = D.events.map(([d, s, e, t, p]) => ({ d: parseD(d), ds: d, s, e, t, p, id: d + '|' + evN(t), hq: evHq(t) }));
 // 登入後用即時日曆；讀不到日曆或沒登入才用內建的活動
 const calReady = () => live() && auth.cal && Array.isArray(auth.cal.list) && !auth.cal.error;
-const calEvs = () => calReady() ? auth.cal.list.map(x => ({ d: parseD(x.d), ds: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: evHq(x.t) })) : events;
+const calEvs = () => calReady() ? auth.cal.list.map(x => ({ d: parseD(x.d), ds: x.d, s: x.s, e: x.e, t: x.t, p: x.p, ed: x.ed || '', id: evId(x.id, x.d, x.t), hq: x.hq || evHq(x.t) })) : events;
 const calInScope = e => calReady() ? (e.hq === '全區' || !auth.me.hq || strip(auth.me.hq) === strip(e.hq)) : inScopeEv(e);
 const inScopeEv = ev => ev.hq === '全區' || role.lvl === 0 || myAreas().some(a => a.hq === ev.hq);
+
+/* 活動現在的狀態（台灣時間）：now 進行中／day 今天全天／next 還沒開始／end 已結束 */
+const nowTP = () => { try { const [d, t] = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', dateStyle: 'short', timeStyle: 'medium' }).format(new Date()).split(' '); const [h, m, s] = t.split(':').map(Number), x = parseD(d); x.setHours(h, m, s); return x; } catch (e) { return new Date(); } };
+const evAt = (d, hm) => { const [h, m] = String(hm).split(':').map(Number), x = new Date(d); x.setHours(h || 0, m || 0, 0, 0); return x; };
+function evState(e, now) {
+  if (!e.s) return now >= addD(e.ed ? parseD(e.ed) : e.d, 1) ? 'end' : now >= e.d ? 'day' : 'next';
+  const st = evAt(e.d, e.s);
+  let en = e.e ? evAt(e.ed ? parseD(e.ed) : e.d, e.e) : new Date(+st + 72e5); // 沒寫結束時間：當作兩小時
+  if (en <= st) en = addD(en, 1);
+  return now >= en ? 'end' : now >= st ? 'now' : 'next';
+}
 
 /* ---------- 座談會 ---------- */
 const MEET_START = new Date(2027, 0, 17);
@@ -300,10 +410,25 @@ function meetWeek() {
   const over = ds.length && ds[ds.length - 1] < today;
   return `${y ? '<span class="tag y">青年主打</span>' : ''}${span}共 ${meetings.length} 場座談會${y ? `，${y} 場青年主打` : ''}${over ? '（已結束，等下個月的表）' : '，一起去衝！'}`;
 }
+// 首頁活動卡：進行中 → 今天接下來 → 今天全天 → 之後最近的一場；已結束的不再當「下一場」，但可以補登
+const homeSig = () => { const now = nowTP(); return calEvs().filter(calInScope).map(e => evState(e, now)[0]).join(''); };
+function nextCard() {
+  const now = nowTP(), all = calEvs().filter(calInScope).map(e => Object.assign({ st: evState(e, now) }, e)).sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s)));
+  const on = all.filter(e => e.st === 'now'), day = all.filter(e => e.st === 'day'), nx = all.filter(e => e.st === 'next'), td = e => +e.d === +today;
+  const main = on[0] || nx.filter(td)[0] || day[0] || nx[0], ended = all.filter(e => e.st === 'end' && (td(e) || e.ed === ymd(today)));
+  const rest = [...on, ...nx.filter(td), ...day].filter(e => e !== main); if (main && main.st !== 'next' && !nx.some(td) && nx[0]) rest.push(nx[0]);
+  const lab = { now: 'NOW・進行中', day: 'TODAY・全天活動', next: 'NEXT・下一場' };
+  const time = e => e.s ? (e.st === 'now' ? esc(e.s + (e.e ? '–' + e.e : '')) : esc(e.s) + ' 開始') : '整天';
+  const card = main ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${main.d.getMonth() + 1} 月・週${WK[main.d.getDay()]}</span><span class="num">${main.d.getDate()}</span><span>${(() => { const n = Math.round((main.d - today) / 864e5); return main.st === 'now' ? '進行中' : n <= 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">${lab[main.st]}</span><b style="font-size:17px;line-height:1.35">${esc(main.t)}</b><span style="font-size:13px;color:var(--mute)">${[time(main), esc(main.p)].filter(Boolean).join('・')}</span></div></a>` : '';
+  const lines = rest.slice(0, 4).map(e => `<a href="#calendar"><span class="tag ${e.st === 'now' ? 'r' : e.st === 'day' ? 'y' : 'b'}">${e.st === 'now' ? '進行中' : e.st === 'day' ? '今天全天' : td(e) ? '今天' : '下一場 ' + md(e.d)}</span><span>${e.s ? esc(e.s) + ' ' : ''}${esc(e.t)}</span></a>`);
+  if (ended.length) lines.push(`<a href="#attend"><span class="tag g">今日已結束</span><span>${ended.map(e => esc(e.t)).join('、')}</span><b>補點名 →</b></a>`);
+  const c = auth.cal || {}, bad = live() && (c.stale || c.error || syncSt.err) ? syncRow() : '';
+  return card + (lines.length ? `<div class="nextmore">${lines.join('')}</div>` : '') + bad;
+}
+setInterval(() => { if ((location.hash || '#home') !== '#home' || document.visibilityState !== 'visible') return; const k = homeSig(); if (nextCard.k !== undefined && nextCard.k !== k) quietRender(); nextCard.k = k; }, 30e3);
 pages.home = () => {
   const ppl = myPeople();
-  const upcoming = calEvs().filter(e => e.d >= today && calInScope(e)).sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s)))[0];
-  const follow = ppl.filter(needCare).length;
   const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
   const tiles = [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
   return `
@@ -314,15 +439,14 @@ pages.home = () => {
     <div class="bt"><p>${esc(role.name)}，早安・${esc(role.title)}</p><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
   </section>
   ${roleSelect()}
-  ${upcoming ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${upcoming.d.getMonth() + 1} 月・週${WK[upcoming.d.getDay()]}</span><span class="num">${upcoming.d.getDate()}</span><span>${(() => { const n = Math.round((upcoming.d - today) / 864e5); return n === 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">NEXT・下一場</span><b style="font-size:17px;line-height:1.35">${esc(upcoming.t)}</b><span style="font-size:13px;color:var(--mute)">${[upcoming.s ? esc(upcoming.s) + ' 開始' : '整天', esc(upcoming.p)].filter(Boolean).join('・')}</span></div></a>` : ''}
-  ${(() => { const list = ppl.filter(needCare), cared = list.filter(caredNow).length, next = list.filter(p => !caredNow(p)).slice(0, 3); return `<div class="duo">
-    <a class="tcare" href="#encourage"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
+  ${nextCard()}
+  ${(() => { const C = careStats(ppl), next = C.sug.slice(0, 3), n = C.need.length, done = C.cared.length; return `<div class="duo">
+    <div class="tcare"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
      <span class="tk">ENCOURAGE<b>鼓勵對象</b></span>
-     <span class="tc-n"><span class="num">${list.length - cared}</span><small>位待關心</small></span>
-     <span class="tc-bar" aria-label="已關心 ${cared} / ${list.length}"><i style="width:${list.length ? Math.round(cared * 100 / list.length) : 0}%"></i></span>
-     <span class="tc-who">${next.length ? '今天先打給：' + next.map(p => esc(p.name)).join('、') : '全部都關心過了，太棒了！'}</span>
-     <span class="go"><span class="wide">${live() ? '兩個月沒出席' : '兩週以上沒聯絡'}・</span>去關心 →</span></a>
+     <span class="tc-n"><span class="num">${C.pend.length}</span><small>位待關心</small></span>
+     <span class="tc-bar" role="img" aria-label="應關心 ${n} 人，已關心 ${done} 人"><i style="width:${n ? Math.round(done * 100 / n) : 0}%"></i></span>
+     <span class="tc-who">${next.length ? '今天先打給：' + next.map(p => live() && auth.cares ? `<button type="button" class="tc-p" data-goto="${esc(pk(p))}">${esc(p.name)}</button>` : esc(p.name)).join(live() && auth.cares ? ' ' : '、') : C.pend.length ? '目前沒有建議聯絡對象' : n ? '這個月全部都關心過了，太棒了！' : '目前沒有需要關心的人'}</span>
+     <a class="go tc-go" href="#encourage"><span class="wide">${live() ? noAttTxt() : '兩週以上沒聯絡'}・</span>去關心 →</a></div>
     <a class="tfire" href="#fire"><span class="tf-cards" aria-hidden="true"><i></i><i></i><i></i></span>
      <span class="tk">DAILY SPARK<b>今日指導</b></span>
      <b>翻開今天的<br>火種</b>
@@ -346,8 +470,10 @@ const siteUrl = h => location.origin + location.pathname + '?openExternalBrowser
 const lineBtn = (text, small) => `<a class="chip line" data-line="${esc(text)}" href="https://line.me/R/share?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="font-size:${small ? 13 : 14}px;padding:0 12px;display:inline-flex;align-items:center;gap:4px;background:#06C755;color:#fff;border-color:#06C755">傳到 LINE</a>`;
 const EV_ROLES = [['ctrl', '場控'], ['emcee', '司儀'], ['sound', '音控'], ['sub1', '副唱導1'], ['sub2', '副唱導2']];
 const evKey = s => String(s || '').replace(/[\s　]/g, '');
-const evRoleFor = (d, t) => auth.evroles && Array.isArray(auth.evroles.list) ? auth.evroles.list.find(x => x.d === d && evKey(x.ev) === evKey(t)) : null;
-const dutyFor = (d, t) => auth.duty && Array.isArray(auth.duty.list) ? auth.duty.list.find(x => x.d === d && evKey(x.ev) === evKey(t)) : null;
+// 擔當、執勤都用場次ID 對；沒有 ID 的舊資料，那一天只有一場同名的才算它
+const evFind = (o, e) => { const l = o && Array.isArray(o.list) ? o.list : []; if (v2()) { const x = l.find(x => x.eid === e.id); if (x) return x; } return calEvs().filter(x => x.ds === e.ds && evKey(x.t) === evKey(e.t)).length > 1 && v2() ? null : l.find(x => !x.q && (!v2() || !x.eid) && x.d === e.ds && evKey(x.ev) === evKey(e.t)) || null; };
+const evRoleFor = e => evFind(auth.evroles, e);
+const dutyFor = e => evFind(auth.duty, e);
 pages.calendar = () => {
   const w = store.get('calW', 0);
   const liveCal = calReady();
@@ -357,7 +483,7 @@ pages.calendar = () => {
   const calSt = pages.calendar.st || (pages.calendar.st = { open: '' });
   const roleBlock = e => {
     if (!liveCal) return '';
-    const x = dutyFor(e.ds, e.t), r = evRoleFor(e.ds, e.t) || {}, key = e.ds + '|' + e.t;
+    const x = dutyFor(e), r = evRoleFor(e) || {}, key = e.id;
     const canEdit = isAdmin || (auth.me && auth.me.hq && e.hq !== '全區' && strip(auth.me.hq) === strip(e.hq));
     const crew = x ? [x.s1, x.s2, x.s3].filter(Boolean).join('、') : '';
     const sub = [r.sub1, r.sub2].filter(Boolean).join('、');
@@ -378,11 +504,12 @@ pages.calendar = () => {
   return `${head('home', '來自「台中中區男子部課表」Google 日曆')}
   ${title('THIS WEEK &amp; NEXT', '活動', '提醒', '', '只看這週和下週，日曆一改，這裡就跟著變。')}
   <div class="tabs" role="tablist" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ranges.map((r, i) => `<button role="tab" aria-selected="${i === w}" class="${i === w ? 'on' : ''}" data-calw="${i}">${i ? '下週' : '這週'}<small>${md(r.s)}–${md(r.e)}・${r.list.length} 個活動</small></button>`).join('')}</div>
-  <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}</span><b>${esc(e.t)}</b><span>${e.s ? esc(e.s) + '–' + esc(e.e) : '整天'}${e.p ? '・' + esc(e.p) : ''}</span>${roleBlock(e)}</div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
+  ${syncRow()}
+  <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}${{ now: '・進行中', end: '・已結束' }[+e.d <= +today ? evState(e, nowTP()) : ''] || ''}</span><b>${esc(e.t)}</b><span>${e.s ? esc(e.s) + '–' + esc(e.e) : '整天'}${e.p ? '・' + esc(e.p) : ''}</span>${roleBlock(e)}</div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
   <div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     <a class="btn" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(calId)}">訂閱 Google 日曆</a>
     <a class="btn ghost" href="https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calId)}&ctz=Asia%2FTaipei">看完整行事曆</a></div>
-  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '活動每 10 分鐘從日曆更新（' + esc(auth.cal.at) + '）。場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。' : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
+  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '日曆改了，按「更新」就會換成最新的；切回網站時超過 ' + SYNC_MIN + ' 分鐘也會自動更新。場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。' : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
 };
 
 // 分享座談會：不帶屋主姓名、地址、電話
@@ -398,12 +525,13 @@ pages.meetings = () => {
   const days = [...new Set(rows.filter(m => m.date).map(m => dkey(m.date)))].sort((a, b) => a - b).map(k => { const list = rows.filter(m => m.date && dkey(m.date) === k).sort((a, b) => a.time.localeCompare(b.time)); return { date: list[0].date, i: list[0].date.getDay(), list }; });
   const noTime = rows.filter(m => !m.date);
   const myArea = live() ? strip(auth.me.area) : role.area;
-  const my = myArea ? meetings.find(m => strip(m.area) === myArea) : null;
+  const my = myArea ? meetings.filter(m => strip(m.area) === myArea && (!live() || !auth.me.br || !m.br || strip(m.br) === strip(auth.me.br))).sort((a, b) => (a.date ? +a.date : 9e15) - (b.date ? +b.date : 9e15) || String(a.time).localeCompare(String(b.time))) : [];
+  const youth = meetings.filter(m => m.youth), wkY = youth.filter(m => m.date && m.date >= wk0 && m.date <= addD(wk0, 6)).length;
   const range = (() => { const ds = meetings.filter(m => m.date).map(m => m.date).sort((a, b) => a - b); return ds.length ? md(ds[0]) + '（' + WK[ds[0].getDay()] + '）～' + md(ds[ds.length - 1]) + '（' + WK[ds[ds.length - 1].getDay()] + '）' : ''; })();
   const crumb = live() && meetMeta.tabs.length ? meetMeta.tabs.map(t => t.hq).join('、') + '・' + meetMeta.tabs[0].month.replace('.', ' 年 ').replace(/ 0?(\d+)$/, ' $1') + ' 月' : '中清本部・2027 年 1 月';
   const row = m => {
-    const o = st.open === m.grp;
-    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(m.grp)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
+    const mk = m.id || [m.br, m.area, m.grp].join('|'), o = st.open === mk;
+    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(mk)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
     ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
       ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}
       ${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
@@ -415,12 +543,12 @@ pages.meetings = () => {
   return `${head('home', crumb)}
   ${title('ZADANKAI WEEK', '', '座談會', '週', `${range ? range + '，' : ''}共 ${meetings.length} 場`)}
   ${live() && meetMeta.err ? `<p class="note" style="color:var(--r)">讀不到座談會試算表（${esc(meetMeta.err)}），先顯示上次的資料。</p>` : ''}
-  ${my ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(my.area)}地區</span><div style="font-size:24px;font-weight:900">${esc(my.grp)}組 <span style="font-size:15px;font-weight:500">${my.date ? md(my.date) + '（' + WK[my.wd] + '）' : ''} ${esc(my.time)}</span></div><div style="font-size:14px;margin-top:6px">屋主 ${esc(my.host)}・${esc(my.addr)}</div></div>` : ''}
-  <button class="banner" data-f="青年主打場"><span class="tag y">青年主打</span>本週 ${meetings.filter(m => m.youth).length} 場，一起去衝！<span style="margin-left:auto;color:var(--y);font-size:14px">只看這些 →</span></button>
+  ${my.length ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(aName(strip(my[0].area)))}・${my.length} 組</span>${my.map(m => `<div class="mymeet"><div style="font-size:20px;font-weight:900">${esc(m.grp)}組 <span style="font-size:15px;font-weight:500">${m.date ? md(m.date) + '（' + WK[m.date.getDay()] + '）' : '日期未定'} ${esc(m.time)}</span>${m.youth ? ' <span class="tag y">青年主打</span>' : ''}</div><div style="font-size:14px;margin-top:2px">屋主 ${esc(m.host || '—')}${m.addr ? '・' + esc(m.addr) : ''}</div></div>`).join('')}</div>` : ''}
+  <button class="banner" data-f="青年主打場"><span class="tag y">青年主打</span><span>${wkY ? `本週 ${wkY} 場，一起去衝！` : '本週沒有青年主打場'}<small style="display:block;font-size:12px;font-weight:500">這份座談會表共 ${youth.length} 場</small></span><span style="margin-left:auto;color:var(--y);font-size:14px;white-space:nowrap">只看這些 →</span></button>
   <div style="padding:14px 20px 0"><input class="search" id="mq" type="search" placeholder="搜尋組別、地區或屋主" value="${esc(st.q)}" aria-label="搜尋座談會"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '青年主打場', ...brs].map(c => `<button class="chip ${c === '青年主打場' ? 'hot' : ''} ${st.f === c ? 'on' : ''}" data-f="${esc(c)}">${c === '全部' || c === '青年主打場' ? c : esc(c) + '支部'}</button>`).join('')}</div>
   <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(d.date)}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
-  ${noTime.length ? `<section class="sec"><div class="sechead"><h2>時間未定</h2></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
+  ${noTime.length ? `<section class="sec"><div class="sechead"><h2>日期未定</h2><span class="sample">${noTime.length} 場，還沒排在哪一天</span></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
   ${rows.length ? '' : '<p class="note">找不到符合的場次。</p>'}
   <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。指導幹部和御書講師填進試算表後，這裡會自動出現。</p>`;
 };
@@ -455,10 +583,10 @@ pages.fire = () => {
 };
 
 /* 關懷紀錄草稿：打到一半畫面重畫、存檔失敗或重新登入都還在；存好才清掉（只在這個分頁，關掉就沒了） */
-const draftKey = (name, area) => (auth.me && auth.me.email || '') + '|' + name + '|' + strip(area);
+const draftKey = key => (auth.me && auth.me.email || '') + '|' + key;
 const drafts = () => { try { return JSON.parse(sessionStorage.getItem('zq_draft') || '{}'); } catch (e) { return {}; } };
 const setDraft = (k, v) => { const o = drafts(); if (v) o[k] = v; else delete o[k]; try { sessionStorage.setItem('zq_draft', JSON.stringify(o)); } catch (e) {} };
-const keepDraft = f => setDraft(draftKey(f.dataset.name, f.dataset.area), Object.fromEntries(new FormData(f)));
+const keepDraft = f => setDraft(draftKey(f.dataset.pk), Object.assign(Object.fromEntries(new FormData(f)), { done: undefined, keep: [...f.querySelectorAll('input[name=done]')].filter(x => !x.checked).map(x => x.value) }));
 pages.encourage = () => {
   const st = pages.encourage.st || (pages.encourage.st = { f: '待關心', hq: '', open: '', q: '' });
   const ar = myAreas();
@@ -467,48 +595,76 @@ pages.encourage = () => {
   const isTarget = p => st.f === '全部' ? true : needCare(p);
   const base = pool.filter(p => isTarget(p) && nameMatch(st.q, p.name, (p.group || '') + ' ' + (p.talent || '')));
   const list = base.filter(p => st.f === '全部' || (st.f === '已關心') === caredNow(p));
-  const need = pool.filter(needCare), cnt = need.filter(caredNow).length;
+  const C = careStats(pool), need = C.need, cnt = C.cared.length;
   const keys = [...new Set(ar.filter(a => a.people.length).map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : x.localeCompare(y, 'zh-Hant')));
   const k = keys.includes(st.hq) ? st.hq : keys.find(x => x !== '區級' && list.some(p => hqOf(ar.find(a => a.name === p.area) || {}) === x)) || keys[0] || '';
   st.hq = k;
   const KINDS = ['電訪', '家訪', '見面', '訊息', '其他'];
   const pRow = p => {
-    const key = p.name + '|' + p.area, cs = live() && auth.cares ? caresOf(p) : [], last = cs.find(c => !isMark(c)), open = st.open === key, d = caredNow(p), dr = open ? drafts()[draftKey(p.name, p.ar0 ?? p.area)] || {} : {};
-    return `<div class="row" style="flex-wrap:wrap"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc([p.group, p.talent, p.leader ? p.role : ''].filter(Boolean).join('・'))}</small>${p.why ? `<span class="tag ${p.why === '下次聯絡到了' ? 'r' : 'b'}" style="display:inline-block;margin-top:4px">${esc(p.why)}</span>` : needCare(p) ? careTag(p) : ''}${(() => { const g = live() && auth.cares ? goalsOf(p) : null; return g ? `<small class="pgoal">${g.g1 ? `<span><b>挑戰</b>${esc(g.g1)}</span>` : ''}${g.g2 ? `<span><b>祈求</b>${esc(g.g2)}</span>` : ''}</small>` : ''; })()}${last ? `<small style="display:block;margin-top:4px;color:var(--ink)"><span class="tag b" style="font-size:11px">${esc(last.kind)}</span> ${md(parseD(last.d))} ${esc(last.text.slice(0, 40))}${last.text.length > 40 ? '…' : ''}<span style="color:var(--mute)">・${esc(last.by)}</span></small>` : ''}</div>
+    const key = pk(p), cs = live() && auth.cares ? caresOf(p) : [], last = cs.find(c => !isMark(c)), open = st.open === key, d = caredNow(p), dr = open ? drafts()[draftKey(key)] || {} : {}, rems = openRem(p).sort((a, b) => a.next.localeCompare(b.next)), myRem = rems.filter(c => c.mine);
+    return `<div class="row" data-pk="${esc(key)}" style="flex-wrap:wrap"><div class="main"><b>${esc(p.name)}${twinTag(p)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc([p.group, p.talent, p.leader ? p.role : ''].filter(Boolean).join('・'))}</small>${p.why ? `<span class="tag ${p.why === '下次聯絡到了' ? 'r' : 'b'}" style="display:inline-block;margin-top:4px">${esc(p.why)}</span>` : needCare(p) ? careTag(p) : ''}${(() => { const g = live() && auth.cares ? goalsOf(p) : null; return g ? `<small class="pgoal">${g.g1 ? `<span><b>挑戰</b>${esc(g.g1)}</span>` : ''}${g.g2 ? `<span><b>祈求</b>${esc(g.g2)}</span>` : ''}</small>` : ''; })()}${last ? `<small style="display:block;margin-top:4px;color:var(--ink)"><span class="tag b" style="font-size:11px">${esc(last.kind)}</span> ${md(parseD(last.d))} ${esc(last.text.slice(0, 40))}${last.text.length > 40 ? '…' : ''}<span style="color:var(--mute)">・${esc(last.by)}</span></small>` : ''}${rems.map(c => `<small class="remline${c.next < ymd(today) ? ' late' : ''}">${c.mine ? '你' : esc(c.own)}約 ${esc(mdS(c.next))} 聯絡${c.next < ymd(today) ? '（已逾期）' : c.next === ymd(today) ? '（今天）' : ''}</small>`).join('')}</div>
       ${live() && auth.cares ? `<button class="chip ${d ? 'on' : ''}" data-copen="${esc(key)}" style="font-size:14px;padding:0 12px">${open ? '收起' : d ? '已關心・紀錄' : '寫紀錄'}${cs.length ? ' ' + cs.length : ''}</button>` : `<button class="chip ${d ? 'on' : ''}" data-care="${esc(p.name + p.area)}" style="font-size:14px;padding:0 12px">${d ? '已關心 ✓' : '標記關心'}</button>`}${telOf(p)}
       ${p.why && live() && auth.cares ? `<div class="quick5">${st.skip === key ? `<span>先略過：</span><button class="chip" data-q5="skip|${esc(key)}">這個月先略過</button><button class="chip" data-q5="lost|${esc(key)}">失聯了</button><button class="chip" data-q5="no|">取消</button>` : `<button class="chip" data-q5="done|${esc(key)}">✓ 已聯絡</button><button class="chip" data-q5="ask|${esc(key)}">略過</button>`}</div>` : ''}${isLost(p) && !p.why ? `<span class="tag" style="background:#F2F4F7;color:var(--mute)">失聯</span>` : ''}
-      ${open ? `<div style="flex-basis:100%;margin-top:10px"><form class="careForm" data-name="${esc(p.name)}" data-area="${esc(p.ar0 ?? p.area)}" style="display:grid;gap:8px;background:#F6F7FB;border-radius:14px;padding:12px">
+      ${open ? `<div style="flex-basis:100%;margin-top:10px">${rems.map(c => remBox(c, p, st)).join('')}<form class="careForm" data-pk="${esc(key)}" data-pid="${esc(p.id || '')}" data-name="${esc(p.name)}" data-area="${esc(p.ar0 ?? p.area)}" style="display:grid;gap:8px;background:#F6F7FB;border-radius:14px;padding:12px">
         <div style="display:flex;gap:6px;flex-wrap:wrap">${KINDS.map((x, i) => `<label class="chip" style="font-size:14px;padding:0 12px;cursor:pointer"><input type="radio" name="kind" value="${x}" ${(dr.kind ? dr.kind === x : i === 0) ? 'checked' : ''} style="margin-right:4px">${x}</label>`).join('')}<input type="date" name="d" value="${esc(dr.d || ymd(today))}" style="margin-left:auto;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit"></div>
         <textarea name="text" rows="3" maxlength="1000" placeholder="聊了什麼？近況、心情、需要的協助、下次約定…" style="width:100%;border-radius:12px;border:1.5px solid #E4E7EC;padding:10px;font:inherit;resize:vertical">${esc(dr.text || '')}</textarea>
         ${(() => { const g = goalsOf(p) || {}; return `<div class="cgoal"><label>目前挑戰目標<input name="g1" maxlength="200" value="${esc(dr.g1 ?? g.g1 ?? '')}" placeholder="例如：每天早晚勤行、帶朋友來座談會"></label><label>祈求目標<input name="g2" maxlength="200" value="${esc(dr.g2 ?? g.g2 ?? '')}" placeholder="例如：工作順利、家人健康"></label><small>這位夥伴自己的目標。上次寫的會留著，有變再改。</small></div>`; })()}
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:14px"><b>下次聯絡</b><input type="date" name="next" value="${esc(dr.next || '')}" aria-label="下次聯絡日" style="min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit">${[[3, '3天後'], [7, '1週後'], [14, '2週後'], [30, '1個月後']].map(([n, t]) => `<button type="button" class="chip" data-nx="${n}" style="font-size:13px;padding:0 10px;min-height:36px">${t}</button>`).join('')}<small style="color:var(--mute);flex-basis:100%">可不填。到期那天會出現在你的首頁。</small></div>
+        ${v2() ? myRem.map(c => `<label class="donebox"><input type="checkbox" name="done" value="${esc(remKey(c))}" ${(dr.keep || []).includes(remKey(c)) ? '' : 'checked'}><span>這次聯絡完成了 <b>${esc(mdS(c.next))}</b> 的約定<small>還沒完成就取消打勾，提醒會留著。</small></span></label>`).join('') : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:14px"><b>下次聯絡</b><input type="date" name="next" value="${esc(dr.next || '')}" aria-label="下次聯絡日" style="min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 8px;font:inherit">${[[3, '3天後'], [7, '1週後'], [14, '2週後'], [30, '1個月後']].map(([n, t]) => `<button type="button" class="chip" data-nx="${n}" style="font-size:13px;padding:0 10px;min-height:36px">${t}</button>`).join('')}<small style="color:var(--mute);flex-basis:100%">可不填。到期那天會出現在你的首頁，直到你完成、改期、取消或交接。</small></div>
         <button class="btn red" type="submit">儲存紀錄</button></form>
-        ${cs.length ? `<div style="margin-top:10px;display:grid;gap:8px">${cs.slice(0, 20).map(c => `<div style="border-left:4px solid var(--b);padding:2px 0 2px 10px;font-size:14px"><div style="font-size:12px;color:var(--mute)"><span class="tag b" style="font-size:11px">${esc(c.kind)}</span> ${esc(c.d)}・${esc(c.by)}${c.next ? `・<b style="color:var(--r)">下次 ${esc(mdS(c.next))}</b>` : ''}${(auth.me && (auth.me.scope === '全區' || c.by === auth.me.name)) ? ` <button class="chip" data-cdel="${c.row}|${esc(c.name)}|${esc(c.at)}" style="font-size:12px;min-height:28px;padding:0 8px;margin-left:6px">刪除</button>` : ''}</div><div style="white-space:pre-wrap">${esc(c.text) || '<span style="color:var(--soft)">（沒寫內容）</span>'}</div></div>`).join('')}</div>` : '<p class="note" style="margin:8px 0 0">還沒有紀錄。</p>'}</div>` : ''}</div>`;
+        ${cs.length ? `<div style="margin-top:10px;display:grid;gap:8px">${cs.slice(0, 20).map(c => `<div style="border-left:4px solid var(--b);padding:2px 0 2px 10px;font-size:14px"><div style="font-size:12px;color:var(--mute)"><span class="tag b" style="font-size:11px">${esc(c.kind)}</span> ${esc(c.d)}・${esc(c.by)}${c.next ? `・<b style="color:${c.rem === 'open' ? 'var(--r)' : 'var(--soft)'}">下次 ${esc(mdS(c.next))}${{ done: '（已完成）', cancel: '（已取消）' }[c.rem] || (c.own && c.own !== c.by ? '（' + esc(c.own) + '）' : '')}</b>` : ''}${(auth.me && (auth.me.scope === '全區' || c.by === auth.me.name)) ? ` <button class="chip" data-cdel="${c.row}|${esc(c.name)}|${esc(c.at)}|${esc(c.rid || '')}" style="font-size:12px;min-height:28px;padding:0 8px;margin-left:6px">刪除</button>` : ''}</div><div style="white-space:pre-wrap">${esc(c.text) || '<span style="color:var(--soft)">（沒寫內容）</span>'}</div>${c.log ? `<small style="display:block;color:var(--mute);white-space:pre-wrap">${esc(c.log)}</small>` : ''}</div>`).join('')}</div>` : '<p class="note" style="margin:8px 0 0">還沒有紀錄。</p>'}</div>` : ''}</div>`;
   };
   const top5 = live() && auth.cares ? pickFive(myPeople()) : null;
   const areaBlock = a => { const ps = list.filter(p => p.area === a.name && (a.br ? strip(p.br) === strip(a.br) : true)); if (!ps.length) return ''; const n = ps.filter(p => needCare(p) && !caredNow(p)).length;
-    return `<details class="ar card" data-earea="${esc(a.name)}" style="margin:10px 0 0;padding:0" ${(st.ao || {})[a.name] === 0 ? '' : st.q || list.length <= 30 || (st.ao || {})[a.name] || ps.some(p => st.open === p.name + '|' + p.area) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:16px">${esc(aName(a.name))}</b></span><span class="tag ${n ? 'r' : 'b'}">${n ? n + ' 位待關心' : ps.length + ' 人'}</span></summary><div class="list" style="box-shadow:none;border-radius:0">${ps.map(pRow).join('')}</div></details>`; };
+    return `<details class="ar card" data-earea="${esc(a.name)}" style="margin:10px 0 0;padding:0" ${(st.ao || {})[a.name] === 0 ? '' : st.q || list.length <= 30 || (st.ao || {})[a.name] || ps.some(p => st.open === pk(p)) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:16px">${esc(aName(a.name))}</b></span><span class="tag ${n ? 'r' : 'b'}">${n ? n + ' 位待關心' : ps.length + ' 人'}</span></summary><div class="list" style="box-shadow:none;border-radius:0">${ps.map(pRow).join('')}</div></details>`; };
   return `${head('home', role.title)}
   ${title('ENCOURAGE', '我的', '鼓勵對象', '', '一通電話、一句問候，就是最大的力量。')}${gate()}
   <div style="margin:16px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${need.length}</span><div style="font-size:13px">要關心</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${need.length}</span><div style="font-size:13px">應關心</div></div>
    <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:30px;color:var(--b)">${cnt}</span><div style="font-size:13px">本月已關心</div></div>
-   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${need.length - cnt}</span><div style="font-size:13px">待關心</div></div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:30px">${C.pend.length}</span><div style="font-size:13px">待關心</div></div></div>
+  ${live() && auth.cares ? `<p class="carelegend">待關心 ${C.pend.length} 位裡，<b>建議現在聯絡 ${C.sug.length} 位</b>${C.skip ? `・本月略過 ${C.skip} 位` : ''}${C.lost ? `・失聯 ${C.lost} 位` : ''}${C.other ? `・其他幹部已約好 ${C.other} 位` : ''}</p>` : ''}
+  ${live() && !prevFull() ? `<p class="card datawarn">${+prevMonth().slice(5)} 月的學會出席資料還沒匯入完整，下面「查無出席」的人不一定真的沒來，聯絡前請先確認。</p>` : ''}
   ${keys.length > 1 && !st.q && (!top5 || st.all) ? `<div class="tabs" style="grid-template-columns:repeat(${keys.length},minmax(0,1fr));margin-top:16px">${keys.map(x => `<button class="${x === k ? 'on' : ''}" data-ehq="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
   ${top5 && !st.all ? `<section class="sec"><div class="sechead"><h2>這次先關心這 ${top5.length || 5} 位</h2></div>
-   ${top5.length ? `<div class="list">${top5.map(pRow).join('')}</div><p style="margin:8px 2px 0;font-size:13px;color:var(--mute)">寫好一位的紀錄，他就會換成下一位。這個月關心過的不會再出現，除非設的下次聯絡日到了。</p>` : '<p class="card" style="color:var(--mute)">這個月都關心過了，辛苦了！</p>'}
+   ${top5.length ? `<div class="list">${top5.map(pRow).join('')}</div><p style="margin:8px 2px 0;font-size:13px;color:var(--mute)">寫好一位的紀錄，他就會換成下一位。這個月關心過的不會再出現，除非設的下次聯絡日到了。</p>` : `<p class="card" style="color:var(--mute)">${need.length && !C.pend.length ? '這個月都關心過了，辛苦了！' : '目前沒有建議聯絡對象。'}${C.pend.length ? `還有 ${C.pend.length} 位待關心，是你略過的、失聯的，或其他幹部已經約好的。` : ''}</p>`}
    <button class="btn ghost" data-eall="1" style="width:100%;margin-top:12px">看全部名單</button>
-   ${(() => { const sk = myPeople().filter(skipped), lost = myPeople().filter(isLost); return (sk.length ? `<p style="margin:12px 2px 0;font-size:14px;color:var(--mute)">這個月你略過了 ${sk.length} 位：${sk.map(p => `${esc(p.name)} <button class="chip" data-q5="unskip|${esc(p.name + '|' + p.area)}" style="font-size:12px;min-height:28px;padding:0 8px">還原</button>`).join('　')}</p>` : '') + (lost.length ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">失聯名單（${lost.length} 位）<small style="font-weight:400;color:var(--mute)">・同範圍的幹部都看得到，不會再被挑出來</small></summary><div class="list" style="box-shadow:none;margin-top:8px">${lost.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${(() => { const c = caresOf(p).filter(isMark).sort((a, b) => b.at.localeCompare(a.at) || b.row - a.row)[0]; return c ? '・' + esc(mdS(c.d)) + ' ' + esc(c.by) + ' 標記' : ''; })()}</small></div><button class="chip" data-q5="back|${esc(p.name + '|' + p.area)}" style="font-size:14px">恢復聯絡</button></div>`).join('')}</div></details>` : ''); })()}</section>` : `${top5 ? '<div style="padding:14px 20px 0"><button class="chip" data-eall="0">← 回到先關心的 5 位</button></div>' : ''}
+   ${(() => { const sk = myPeople().filter(skipped), lost = myPeople().filter(isLost); return (sk.length ? `<p style="margin:12px 2px 0;font-size:14px;color:var(--mute)">這個月你略過了 ${sk.length} 位：${sk.map(p => `${esc(p.name)} <button class="chip" data-q5="unskip|${esc(pk(p))}" style="font-size:12px;min-height:28px;padding:0 8px">還原</button>`).join('　')}</p>` : '') + (lost.length ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">失聯名單（${lost.length} 位）<small style="font-weight:400;color:var(--mute)">・同範圍的幹部都看得到，不會再被挑出來</small></summary><div class="list" style="box-shadow:none;margin-top:8px">${lost.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${(() => { const c = caresOf(p).filter(isMark).sort((a, b) => b.at.localeCompare(a.at) || b.row - a.row)[0]; return c ? '・' + esc(mdS(c.d)) + ' ' + esc(c.by) + ' 標記' : ''; })()}</small></div><button class="chip" data-q5="back|${esc(pk(p))}" style="font-size:14px">恢復聯絡</button></div>`).join('')}</div></details>` : ''); })()}</section>` : `${top5 ? '<div style="padding:14px 20px 0"><button class="chip" data-eall="0">← 回到先關心的 5 位</button></div>' : ''}
   <div style="padding:14px 20px 0"><input class="search" id="eq" value="${esc(st.q)}" placeholder="搜尋名字、組別（張* 找姓張的）" aria-label="搜尋" style="margin:0"></div>
   <div class="chips" style="padding:12px 20px 0">${['待關心', '已關心', '全部'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-ef="${f}">${f}</button>`).join('')}</div>
   <div style="margin:4px 20px 0">${(st.q ? keys : [k]).flatMap(k => { const inK = ar.filter(a => hqOf(a) === k); return [...new Set(inK.map(a => a.staff ? '' : strip(a.br)))].map(b => { const as = inK.filter(a => (a.staff ? '' : strip(a.br)) === b); const html = as.map(areaBlock).join(''); return html ? `<h3 class="grp" style="margin:18px 0 4px">${b ? esc(b) + '支部' : esc(k === '區級' ? '區幹部' : k + '幹部')}</h3>${html}` : ''; }); }).join('') || '<p class="card" style="margin-top:12px;color:var(--mute)">這裡沒有符合的人。</p>'}</div>`}
-  <p class="note">${live() ? '「待關心」是這個月和上個月都沒有出席的部員；「全部」可以替任何人寫紀錄。紀錄存在試算表「關懷紀錄」分頁，只有範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）看得到；自己寫的可以刪除。這個月寫過紀錄就算已關心。' : '名字和電話是示範資料。登入後可以寫電訪、家訪紀錄。'}</p>`;
+  <p class="note">${live() ? '「應關心」是這個月和上個月都查不到出席的部員（學會系統匯入和網站點名都算）；「待關心」是其中這個月還沒有人寫紀錄的。「全部」可以替任何人寫紀錄。紀錄存在試算表「關懷紀錄」分頁，只有範圍包含這位夥伴的幹部（他的地區、支部、本部幹部和區級）看得到；自己寫的可以刪除。這個月寫過紀錄就算已關心。' : '名字和電話是示範資料。登入後可以寫電訪、家訪紀錄。'}</p>`;
 };
+
+// 一個約定：誰約的、哪一天；負責人（和區級）可以改期、交接、取消
+function remBox(c, p, st) {
+  const k = remKey(c), can = v2() && (c.mine || auth.me.scope === '全區'), on = st.rem && st.rem.k === k ? st.rem : null;
+  return `<div class="rembox${c.next < ymd(today) ? ' late' : ''}"><div><b>${c.mine ? '你' : esc(c.own)}約 ${esc(mdS(c.next))} 聯絡</b><small>${c.mine ? '寫紀錄時會一起完成，或在這裡調整。' : '已經有人安排聯絡，先問過他再打，免得重複。'}</small></div>
+   ${!can ? '' : !on ? `<div class="rembtn"><button type="button" class="chip" data-rem="done|${esc(k)}">完成</button><button type="button" class="chip" data-rem="move|${esc(k)}">改期</button><button type="button" class="chip" data-rem="hand|${esc(k)}">交接</button><button type="button" class="chip" data-rem="cancel|${esc(k)}">取消約定</button></div>`
+    : `<form class="remForm" data-k="${esc(k)}" data-act="${on.act}">${on.act === 'move' ? `<input type="date" name="next" required value="${esc(c.next)}" min="${ymd(today)}" aria-label="改到哪一天">` : on.to ? on.to.length ? `<select name="to" required aria-label="交接給誰"><option value="">交接給…</option>${on.to.map(x => `<option value="${esc(x.k)}">${esc(x.name)}${x.role ? '・' + esc(x.role) : ''}</option>`).join('')}</select>` : '<span>沒有其他可以交接的幹部（要在登入名單上，而且範圍包含這位夥伴）。</span>' : '<span>讀取中…</span>'}<button class="btn" type="submit"${on.act === 'hand' && !(on.to && on.to.length) ? ' disabled' : ''}>確定</button><button class="chip" type="button" data-rem="|">返回</button></form>`}</div>`;
+}
+const remOf = k => (auth.cares || []).find(c => remKey(c) === k && c.rem === 'open');
+function remGo(act, k) {
+  const st = pages.encourage.st, c = remOf(k);
+  if (!act) { st.rem = null; return rerender(); }
+  if (!c) return toast('這個約定已經有人處理了');
+  if (act === 'done' || act === 'cancel') { if (confirm(act === 'done' ? `${c.name} ${mdS(c.next)} 的約定標成完成？（不會另外寫一筆關懷紀錄）` : `取消 ${c.name} ${mdS(c.next)} 的約定？`)) careApi({ action: 'care_rem', act, rid: k, name: c.name, pid: c.pid }, act === 'done' ? '已完成' : '已取消這個約定'); return; }
+  st.rem = { k, act }; rerender();
+  if (act === 'hand') api({ action: 'care_to', pid: c.pid }).then(j => { if (st.rem && st.rem.k === k && st.rem.act === 'hand') { st.rem.to = j.ok ? j.to : []; quietRender(); } }, () => { st.rem = null; toast('網路有問題，請再試一次'); rerender(); });
+}
+// 從首頁點姓名：直接打開他的關懷紀錄
+function openCare(key) {
+  const p = findP(key); if (!p) return toast('他已經不在你的範圍');
+  const a = myAreas().find(x => x.name === p.area) || {};
+  pages.encourage.st = { f: '全部', all: true, q: '', hq: a.staff === 1 || !p.hq ? '區級' : strip(p.hq) + '本部', open: key, ao: { [p.area]: 1 } };
+  const go = () => { const el = [...app.querySelectorAll('[data-pk]')].find(x => x.dataset.pk === key); if (el) { el.scrollIntoView({ block: 'start' }); scrollBy(0, -80); } };
+  if (location.hash === '#encourage') { render(); go(); } else { location.hash = '#encourage'; setTimeout(go, 60); }
+}
 
 pages.roster = () => {
   const st = pages.roster.st || (pages.roster.st = { f: '全部', q: '' });
   const ar = myAreas(), ppl = myPeople();
-  const fil = (p, an) => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && hasT(p, '創價班')) || (st.f === '學生部' && /大學部|研究生部|高中部|國中部/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && !monthCnt(p, an))) && nameMatch(st.q, p.name, (p.talent || '') + ' ' + (p.group || ''));
+  const fil = (p, an) => (st.f === '全部' || (st.f === '幹部' && p.leader) || (st.f === '創價班' && hasT(p, '創價班')) || (st.f === '學生部' && /大學部|研究生部|高中部|國中部/.test(p.talent || '')) || (st.f === '本月未出席' && !p.leader && !attNow(p).yes)) && nameMatch(st.q, p.name, (p.talent || '') + ' ' + (p.group || ''));
   const hqOf = a => a.staff === 1 || !a.hq ? '區級' : a.hq;
   const keys = [...new Set(ar.map(hqOf))].sort((x, y) => (x === '區級' ? -1 : y === '區級' ? 1 : 0));
   if (!keys.includes(st.hq)) st.hq = keys[0];
@@ -522,8 +678,8 @@ pages.roster = () => {
     const brs = [...new Set(inK.map(a => a.br || ''))];
     brs.forEach(b => sections.push([(showAll && keys.length > 1 ? k + '・' : '') + (b ? strip(b) + '支部' : '本部幹部'), inK.filter(a => (a.br || '') === b).sort((x, y) => (y.staff || 0) - (x.staff || 0))]));
   });
-  const card = (a, i) => { const ps = a.people.filter(p => fil(p, a.name)); return `<details class="ar card" style="padding:0;border-left:6px solid ${hqColor(a)}" ${ar.length === 1 || st.q || st.f !== '全部' || (!showAll && ar.filter(x => hqOf(x) === st.hq).length <= 3) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${a.staff ? (a.staff === 1 ? '台中中區' : a.staff === 2 ? esc(a.hq) : esc(a.hq ? a.hq + '・' : '') + esc(a.br) + '支部') + '・不屬於單一地區的幹部' : `${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組`}</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
-    ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small>${(() => { const rs = recsOf(p.name, a.name); return rs.length ? `<small class="attl">出席 ${rs.length} 場：${rs.slice(0, 4).map(r => esc(mdS(r.d) + ' ' + r.ev)).join('・')}${rs.length > 4 ? '…' : ''}</small>` : ''; })()}</div>${(() => { const n = monthCnt(p, a.name); return `<span class="tag ${n ? 'b' : 'y'}">本月 ${n} 次</span>`; })()}${telOf(p, a.name)}</div>`).join('')}</details>`; };
+  const card = (a, i) => { const ps = a.people.filter(p => fil(p, a.name)); if (!ps.length && (st.q || st.f !== '全部')) return ''; return `<details class="ar card" style="padding:0;border-left:6px solid ${hqColor(a)}" ${ar.length === 1 || st.q || st.f !== '全部' || (!showAll && ar.filter(x => hqOf(x) === st.hq).length <= 3) ? 'open' : ''}><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${a.staff ? (a.staff === 1 ? '台中中區' : a.staff === 2 ? esc(a.hq) : esc(a.hq ? a.hq + '・' : '') + esc(a.br) + '支部') + '・不屬於單一地區的幹部' : `${esc(a.br)}支部・地區長 ${esc(a.head || '空缺')}・${a.groups} 組`}</small></span><span class="num" style="color:var(--b)">${ps.length}</span>人</summary>
+    ${ps.map(p => `<div class="row" style="border-top:1px solid #EEF0F4"><div class="main"><b>${esc(p.name)}${twinTag(Object.assign({ area: a.name }, p))} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(p.leader ? p.role : p.group + (p.talent ? '・' + p.talent : ''))}</small>${(() => { const rs = recsOf(p); return rs.length ? `<small class="attl">點名 ${rs.length} 場：${rs.slice(0, 4).map(r => esc(mdS(r.d) + ' ' + r.ev)).join('・')}${rs.length > 4 ? '…' : ''}</small>` : ''; })()}</div>${(() => { const n = attNow(p); return `<span class="tag ${n.yes ? 'b' : 'y'}" style="white-space:normal;text-align:center">${n.yes ? '本月' + attTxt(n) : '本月未出席'}</span>`; })()}${telOf(p, a.name)}</div>`).join('')}</details>`; };
   return `${head('home', role.title)}
   ${title('MY TEAM', '我的', '名單', '')}
   <div class="card" style="margin:16px 20px 0;background:var(--ink);color:#fff"><div style="font-size:14px">${esc(role.name)}・${esc(role.label)}</div><div style="display:flex;align-items:baseline;gap:8px"><span class="num big">${ppl.length}</span><span style="font-weight:700">位男子部在你的範圍</span></div>
@@ -534,33 +690,35 @@ pages.roster = () => {
   <div class="chips" style="padding:12px 20px 0">${['全部', '幹部', '創價班', '學生部', '本月未出席'].map(f => `<button class="chip ${st.f === f ? 'on' : ''}" data-rf="${f}">${f}</button>`).join('')}</div>
   <a class="btn red" href="#attend" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>活動點名</span><span style="color:var(--y);font-size:13px">點進活動・勾自己的夥伴 →</span></a>${role.lvl === 0 ? `<a class="btn ghost" href="#attsum" style="margin:10px 20px 0;display:flex;justify-content:space-between"><span>出席統整表（區級）</span><span>→</span></a>` : ''}
   ${tabsHtml}
-  ${sections.map(([h, list]) => `${h ? `<h3 class="grp" style="margin:20px 20px 0;font-size:15px;color:var(--mute)">${esc(h)}</h3>` : ''}<div class="areas" style="margin:10px 20px 0;display:flex;flex-direction:column;gap:12px">${list.map(card).join('')}</div>`).join('')}
-  <p class="note">${live() ? '名單來自試算表「名單」分頁，只有登入的幹部看得到自己範圍的人。' : '幹部姓名來自組織圖；部員姓名、年齡、電話和出席次數目前是示範資料，接上學會會員系統匯出的名單後會換成真的。'}</p>`;
+  ${sections.map(([h, list]) => { const c = list.map(card).join(''); return c ? `${h ? `<h3 class="grp" style="margin:20px 20px 0;font-size:15px;color:var(--mute)">${esc(h)}</h3>` : ''}<div class="areas" style="margin:10px 20px 0;display:flex;flex-direction:column;gap:12px">${c}</div>` : ''; }).join('') || '<p class="card" style="margin:16px 20px 0;color:var(--mute)">這裡沒有符合的人。</p>'}
+  <p class="note">${live() ? '名單來自試算表「名單」分頁，只有登入的幹部看得到自己範圍的人。「系統」是學會系統匯入的月份總次數，「點名」是網站上打的勾；兩邊可能是同一場，所以分開列、不相加。' : '幹部姓名來自組織圖；部員姓名、年齡、電話和出席次數目前是示範資料，接上學會會員系統匯出的名單後會換成真的。'}</p>`;
 };
 
 /* 可以點名的活動：日曆活動、自己範圍的座談會、自己加的活動，前後一個月 */
 const MY_EV_DAYS = 180; // 後台只給半年內的出席紀錄
 const attEvents = () => {
   const from = addD(today, -31), to = addD(today, 31), my = myAreas(), seen = {}, list = [];
-  const add = (d, t, k, who) => { const key = ymd(d) + '|' + t; if (seen[key]) return; seen[key] = 1; list.push({ key, ds: ymd(d), d, t, k, who }); };
+  const add = (id, d, t, k, who, x) => { if (seen[id]) return; seen[id] = 1; list.push(Object.assign({ key: id, id, ds: ymd(d), d, t, k, who, s: '', p: '' }, x)); };
   // 後台有給前後一個月的日曆（from）就只用即時日曆；舊後台只有這週和下週，再補上內建的活動
-  [...calEvs(), ...(calReady() && !auth.cal.from ? events : [])].filter(e => calInScope(e) && e.d >= from && e.d <= to).forEach(e => add(e.d, e.t, '日曆活動', a => e.hq === '全區' || !a.hq || strip(a.hq) === strip(e.hq)));
-  meetings.filter(m => m.date && m.date >= from && m.date <= to && my.some(a => strip(a.name) === strip(m.area))).forEach(m => add(m.date, m.area + '地區・' + m.grp + '組座談會', m.youth ? '座談會・青年主打' : '座談會', a => strip(a.name) === strip(m.area)));
-  // 自己建的活動：半年內的過去和所有未來的都留著
-  store.get('myEvs', []).forEach(r => { const d = parseD(r.d); if (d >= addD(today, -MY_EV_DAYS)) add(d, r.ev, '其他活動', () => true); });
-  recs().forEach(r => { const d = parseD(r.d); if (d >= from && d <= to) add(d, r.ev, '其他活動', () => true); });
+  [...calEvs(), ...(calReady() && !auth.cal.from ? events : [])].filter(e => calInScope(e) && e.d >= from && e.d <= to).forEach(e => add(e.id, e.d, e.t, '日曆活動', a => e.hq === '全區' || !a.hq || strip(a.hq) === strip(e.hq), { s: e.s, e: e.e, ed: e.ed, p: e.p }));
+  meetings.filter(m => m.date && m.date >= from && m.date <= to && my.some(a => strip(a.name) === strip(m.area))).forEach(m => { const t = m.area + '地區・' + m.grp + '組座談會'; add(evId(m.id, ymd(m.date), t), m.date, t, m.youth ? '座談會・青年主打' : '座談會', a => strip(a.name) === strip(m.area) && (!a.br || !m.br || strip(a.br) === strip(m.br)), { s: m.time || '', p: m.host ? m.host + '家' : '' }); });
+  if (v2()) (auth.evx || []).forEach(x => add(x.id, parseD(x.d), x.t, '其他活動', () => true, { s: x.s, p: x.p, own: 1 }));
+  recs().forEach(r => { const d = parseD(r.d); if (d >= from && d <= to) add(recE(r), d, r.ev, r.q ? '舊紀錄・待核對' : '其他活動', () => true, { s: r.s || '', p: r.p || '', q: r.q }); });
+  // 自己建的活動：半年內的過去和所有未來的都留著。以前只記在這台手機的，點進去時才登記成正式的一場
+  store.get('myEvs', []).forEach(r => { const d = parseD(r.d); if (d >= addD(today, -MY_EV_DAYS) && !(v2() && list.some(e => e.ds === r.d && evN(e.t) === evN(r.ev)))) add((v2() ? 'L|' : '') + r.d + '|' + evN(r.ev), d, r.ev, '其他活動', () => true, { own: 1 }); });
   return list;
 };
+const evWhen = e => [e.s ? e.s + (e.e ? '–' + e.e : '') : '', e.p].filter(Boolean).join('・');
 const evPeople = ev => myAreas().filter(ev.who).map(a => ({ a, ps: a.people })).filter(x => x.ps.length);
-const evCount = ev => { const g = evPeople(ev); const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); let n = 0, all = 0; g.forEach(({ a, ps }) => ps.forEach(p => { all++; if (rs.some(r => sameP(r, p.name, a.name))) n++; })); return [n, all]; };
+const evCount = ev => { const g = evPeople(ev), came = new Set(recsAt(ev.id).filter(r => !r.x).map(recP)); let n = 0, all = 0; g.forEach(({ ps }) => ps.forEach(p => { all++; if (came.has(pk(p))) n++; })); return [n, all]; };
 pages.attend = () => {
   const st = pages.attend.st || (pages.attend.st = { ev: '', open: {} });
   const evs = attEvents();
   const ev = evs.find(e => e.key === st.ev);
   if (!ev) {
     st.ev = '';
-    const row = e => { const [n, all] = evCount(e); return `<button class="row evrow" data-ev="${esc(e.key)}"><span class="num" style="font-size:18px;color:${e.ds === ymd(today) ? R : B};width:50px;flex:none">${md(e.d)}</span><span class="main" style="text-align:left"><b style="font-size:15px">${esc(e.t)}</b><small>${esc(e.k)}・${WK[e.d.getDay()]}</small></span><span class="tag ${n ? 'b' : 'y'}" style="flex:none">${n} / ${all}</span></button>`; };
-    const soon = addD(today, 14), td = ymd(today), now = evs.filter(e => e.ds === td), past = evs.filter(e => e.d < today && e.ds !== td).sort((a, b) => b.d - a.d), next = evs.filter(e => e.d > today && e.d <= soon).sort((a, b) => a.d - b.d), later = evs.filter(e => e.d > soon && e.k === '其他活動').sort((a, b) => a.d - b.d);
+    const row = e => { const [n, all] = evCount(e); return `<button class="row evrow" data-ev="${esc(e.key)}"><span class="num" style="font-size:18px;color:${e.ds === ymd(today) ? R : B};width:50px;flex:none">${md(e.d)}</span><span class="main" style="text-align:left"><b style="font-size:15px">${esc(e.t)}</b><small>週${WK[e.d.getDay()]}${evWhen(e) ? '・' + esc(evWhen(e)) : ''}</small><small>${esc(e.k)}</small></span><span class="tag ${n ? 'b' : 'y'}" style="flex:none">${n} / ${all}</span></button>`; };
+    const soon = addD(today, 14), td = ymd(today), now = evs.filter(e => e.ds === td).sort((a, b) => a.s.localeCompare(b.s)), byT = (a, b) => a.d - b.d || a.s.localeCompare(b.s), past = evs.filter(e => e.d < today && e.ds !== td).sort((a, b) => byT(b, a)), next = evs.filter(e => e.d > today && e.d <= soon).sort(byT), later = evs.filter(e => e.d > soon && e.own).sort((a, b) => a.d - b.d);
     return `${head('roster', '我的名單・活動點名')}
   ${title('CHECK-IN', '活動', '點名', '', '點進一場活動，勾有來的夥伴，馬上就算一次出席。')}${gate()}
   ${role.lvl === 0 ? `<a class="btn ghost" href="#attsum" style="margin:16px 20px 0;display:flex;justify-content:space-between"><span>出席統整表（區級）</span><span>→</span></a>` : ''}
@@ -568,24 +726,27 @@ pages.attend = () => {
   <section class="sec"><div class="sechead"><h2>接下來兩週</h2></div><div class="list">${next.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">還沒有排定的活動。</p>'}</div></section>${later.length ? `
   <section class="sec"><div class="sechead"><h2>更之後・自己建的活動</h2></div><div class="list">${later.map(row).join('')}</div></section>` : ''}
   <section class="sec"><div class="sechead"><h2>補點名</h2><span class="sample">最近一個月，新的在上面</span></div><div class="list">${past.map(row).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">最近一個月沒有活動。</p>'}</div></section>
-  <section class="sec"><div class="sechead"><h2>其他活動</h2></div><form class="card" id="addEv" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center"><input id="evT" class="search" placeholder="活動名稱，例如：家庭訪問、唱題會" aria-label="活動名稱" style="margin:0;grid-column:1/-1"><input id="evD" type="date" value="${ymd(today)}" aria-label="日期" style="min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;width:100%"><button class="btn" type="submit">建立並點名</button></form><p style="margin:8px 4px 0;font-size:13px;color:var(--mute)">日曆上沒有的活動，自己建一場來點名。</p></section>
+  <section class="sec"><div class="sechead"><h2>其他活動</h2></div><form class="card" id="addEv" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center"><input id="evT" class="search" placeholder="活動名稱，例如：家庭訪問、唱題會" aria-label="活動名稱" style="margin:0;grid-column:1/-1"><input id="evD" type="date" value="${ymd(today)}" aria-label="日期" style="min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;width:100%"><input id="evS" type="time" aria-label="開始時間（可不填）" style="min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px"><button class="btn" type="submit" style="grid-column:1/-1">建立並點名</button></form><p style="margin:8px 4px 0;font-size:13px;color:var(--mute)">日曆上沒有的活動，自己建一場來點名。時間可以不填；同一天有兩場同名的，填時間才分得出來。</p></section>
   <p class="note">${fromServer() ? '打勾會直接寫進試算表「出席紀錄」分頁，名單和統整表一起更新。' : live() ? '名單伺服器還沒更新出席功能，打勾先記在這台手機。' : '示範版：打勾記在這台手機。正式版會寫進試算表「出席紀錄」，大家看到的統計一起更新。'}</p>`;
   }
   const g = evPeople(ev), aq = (st.q || '').trim();
-  const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t));
-  const on = (p, a) => rs.some(r => sameP(r, p.name, a.name));
+  const came = new Set(recsAt(ev.id).filter(r => !r.x).map(recP)), odd = recsAt(ev.id).filter(r => r.x).length;
+  const on = p => came.has(pk(p));
+  const q0 = attQ.get(ev.id), wait = p => q0 && q0.ops.get(pk(p));
   const [n, all] = evCount(ev);
   st.list = g;
   return `${head('attend', '回活動列表').replace('href="#attend"', 'href="#attend" data-evback="1"')}
-  <div class="ttl"><div class="eyebrow">${md(ev.d)}（${WK[ev.d.getDay()]}）・${esc(ev.k)}</div><h1 style="font-size:26px">${esc(ev.t)}</h1></div>${gate()}
-  <button class="btn ghost" data-evdone="1" style="margin:12px 20px 0;width:calc(100% - 40px)">← 回活動列表（勾好的都已存好）</button>
+  <div class="ttl"><div class="eyebrow">${md(ev.d)}（${WK[ev.d.getDay()]}）・${esc(ev.k)}</div><h1 style="font-size:26px">${esc(ev.t)}</h1>${evWhen(ev) ? `<p class="sub">${esc(evWhen(ev))}</p>` : ''}</div>${gate()}
+  ${fromServer() ? '<div id="attInline" class="attst" role="status"></div>' : ''}
+  ${ev.q ? '<p class="card datawarn">這些是以前的紀錄：那天有兩場同名的活動，分不出是哪一場，所以這裡只能看。請區男子部長到「資料核對」選是哪一場；要點名請回列表選有寫時間的那一場。</p>' : ''}${odd ? `<p class="card datawarn">另有 ${odd} 筆紀錄對不出是哪一位（同名，或已不在名單上），沒有算進人數，等「資料核對」處理。</p>` : ''}
+  <button class="btn ghost" data-evdone="1" style="margin:12px 20px 0;width:calc(100% - 40px)">← 回活動列表</button>
   <div style="padding:12px 20px 0"><input class="search" id="aq" type="search" value="${esc(aq)}" placeholder="搜尋姓名：張* 找姓張的、張*洋" aria-label="搜尋姓名" style="margin:0"></div>
   ${aq && !g.some(({ ps }) => ps.some(p => nameMatch(aq, p.name, (p.group || '') + ' ' + (p.talent || '')))) ? '<p class="card" style="margin:14px 20px 0;color:var(--mute)">找不到這個名字。試試只打姓加 *，例如「張*」。</p>' : ''}
-  ${g.map(({ a, ps }, gi) => { const k = ps.filter(p => on(p, a)).length, hit = ps.map((p, pi) => [p, pi]).filter(([p]) => !aq || nameMatch(aq, p.name, (p.group || '') + ' ' + (p.talent || ''))); if (aq && !hit.length) return ''; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${aq || g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
-    ${aq ? '' : `<div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>`}
-    ${hit.map(([p, pi]) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p, a) ? 'checked' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute)">本月<br><span class="num" style="font-size:18px;color:var(--b)">${monthCnt(p, a.name)}</span> 次</span></label>`).join('')}</details>`; }).join('') || (LIVE && !live() ? '<p class="note" style="color:var(--r);font-weight:700">還沒登入：請按上面的 Google 按鈕登入，就會出現你範圍內的夥伴可以勾選。</p>' : '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>')}
+  ${g.map(({ a, ps }, gi) => { const k = ps.filter(on).length, hit = ps.map((p, pi) => [p, pi]).filter(([p]) => !aq || nameMatch(aq, p.name, (p.group || '') + ' ' + (p.talent || ''))); if (aq && !hit.length) return ''; return `<details class="ar card" style="margin:14px 20px 0;padding:0" ${aq || g.length <= 3 || st.open[a.name] ? 'open' : ''} data-grp="${esc(a.name)}"><summary><span style="flex:1"><b style="font-size:17px">${esc(aName(a.name))}</b><small style="display:block;color:var(--mute);font-size:13px">${esc(a.br ? strip(a.br) + '支部' : a.hq || '區級')}</small></span><span class="num" style="color:var(--b)">${k}</span>/${ps.length}</summary>
+    ${aq || ev.q ? '' : `<div style="display:flex;justify-content:flex-end;padding:0 16px 8px"><button class="chip" data-allg="${gi}" style="min-height:40px;font-size:14px">${k === ps.length ? '全部取消' : '全部到'}</button></div>`}
+    ${hit.map(([p, pi]) => `<label class="chk" style="border-top:1px solid #EEF0F4"><input type="checkbox" data-tk="${gi}.${pi}" ${on(p) ? 'checked' : ''}${ev.q ? ' disabled' : ''}><span style="flex:1"><b style="display:block">${esc(p.name)}${twinTag(Object.assign({ area: a.name }, p))}${(o => o ? ` <span class="tag ${o.st === 'fail' ? 'r' : 'g'}">${o.st === 'fail' ? '沒存到' : '儲存中'}</span>` : '')(wait(p))}</b><small style="color:var(--mute);font-size:13px">${esc(p.leader ? p.role : (p.group || '') + (p.talent ? '・' + p.talent : ''))}</small></span><span style="text-align:right;font-size:12px;color:var(--mute);flex:none">${(x => `本月點名 <b>${x.web}</b>${x.imp ? `<br>系統 <b>${x.imp}</b>` : ''}`)(attNow(p))}</span></label>`).join('')}</details>`; }).join('') || (LIVE && !live() ? '<p class="note" style="color:var(--r);font-weight:700">還沒登入：請按上面的 Google 按鈕登入，就會出現你範圍內的夥伴可以勾選。</p>' : '<p class="note">你的範圍裡沒有這場活動的夥伴。</p>')}
   <div class="sumbar"><div style="font-size:13px;min-width:0">${esc(ev.t)}</div><div style="flex:none;font-weight:700">參加 <span class="num">${n}</span> 人<span style="font-size:13px;color:#D0D5DD;font-weight:500"> / 應到 ${all}</span></div></div>
-  <p class="note">打勾就存好了，不用按送出。勾錯了再點一次就取消。</p>`;
+  <p class="note">打勾會自動儲存，不用按送出；上面變成 🟢 才是真的存進試算表了。勾錯了再點一次就取消。</p>`;
 };
 
 /* 區級出席統整表 */
@@ -595,34 +756,42 @@ pages.attsum = () => {
   if (role.lvl !== 0 || (LIVE && !live())) return `${head('roster', '出席統整表')}${title('SUMMARY', '出席', '統整表', '')}${gate()}<p class="card" style="margin:16px 20px 0">這張表只給區級幹部看。</p>`;
   const ar = myAreas().filter(a => a.people.length);
   const rs = recs().filter(r => r.d.startsWith(ym));
-  const has = (p, a) => rs.some(r => sameP(r, p.name, a.name));
+  const cnt = new Map(), who = new Map(); rs.forEach(r => { if (!r.x) cnt.set(recP(r), (cnt.get(recP(r)) || 0) + 1); });
+  ar.forEach(a => a.people.forEach(p => who.set(pk(p), { p, a })));
   const hqs = [...new Set(ar.map(a => a.staff ? '區級' : a.hq))];
-  const rowOf = a => { const ps = a.people, came = ps.filter(p => has(p, a)).length, times = rs.filter(r => ps.some(p => sameP(r, p.name, a.name))).length; return [ps.length, came, times]; };
+  const rowOf = a => { const ps = a.people, came = ps.filter(p => cnt.has(pk(p))).length, times = ps.reduce((n, p) => n + (cnt.get(pk(p)) || 0), 0); return [ps.length, came, times]; };
   const sum = list => list.map(rowOf).reduce((s, r) => s.map((v, i) => v + r[i]), [0, 0, 0]);
   const pct = (c, t) => t ? Math.round(c * 100 / t) + '%' : '—';
   const tr = (label, [t, c, x], cls) => `<tr class="${cls || ''}"><th scope="row">${label}</th><td>${t}</td><td>${c}</td><td>${pct(c, t)}</td><td>${x}</td></tr>`;
-  const evs = [...new Set(rs.map(r => r.d + '|' + evN(r.ev)))].sort().reverse(); // 最新的排最前面
-  const hqOfArea = name => { const a = ar.find(x => strip(x.name) === strip(name)); return a ? (a.staff ? '區級' : a.hq) : '其他'; };
+  const evm = new Map(); rs.forEach(r => { const k = recE(r); if (!evm.has(k)) evm.set(k, []); evm.get(k).push(r); });
+  const nm = {}; evm.forEach(l => { const k = l[0].d + l[0].ev; nm[k] = (nm[k] || 0) + 1; });
+  const evs = [...evm.values()].map(rr => { const r = rr[0]; return { rr, k: r.d + ' ' + (r.s || ''), t: mdS(r.d) + ' ' + (r.s && nm[r.d + r.ev] > 1 ? r.s + ' ' : '') + r.ev + (r.q ? '（舊紀錄待核對）' : '') }; }).sort((a, b) => b.k.localeCompare(a.k)); // 最新的排最前面
+  const recA = r => { const w = who.get(recP(r)); return w ? w.a : ar.find(x => !x.staff && r.area && strip(x.name) === strip(r.area)); };
+  const hqOfRec = r => { const a = recA(r); return a ? (a.staff ? '區級' : a.hq) : '其他'; };
+  const lost = rs.filter(r => r.x || !who.has(recP(r))).length;
   const total = sum(ar);
-  st.csv = [['日期', '活動', '姓名', '本部', '支部', '地區'], ...rs.map(r => { const a = ar.find(x => strip(x.name) === strip(r.area)) || {}; return [r.d, r.ev, r.name, a.hq || '', a.br || '', r.area]; })];
+  st.csv = [['日期', '開始時間', '活動', '姓名', '本部', '支部', '地區', '組', '場次ID'], ...rs.map(r => { const a = recA(r) || {}, w = who.get(recP(r)); return [r.d, r.s || '', r.ev, r.name, a.hq || '', a.br || '', r.area, w ? w.p.group : '', r.eid || '']; })];
   return `${head('roster', '出席統整表')}
-  ${title('SUMMARY', '出席', '統整表', '', '全區每個地區、每場活動的出席，一張看完。')}
+  ${title('SUMMARY', '出席', '統整表', '', '全區每個地區、每場活動的點名，一張看完。')}
+  <p class="card datawarn" style="background:#E7EDFA">資料範圍：<b>只有網站點名</b>。學會系統匯入的次數不在這張表，請看「出席趨勢」。</p>
   <div class="chips" style="padding:16px 20px 0">${['本月', '上個月', '前兩個月'].map((t, i) => `<button class="chip ${st.m === i ? 'on' : ''}" data-sm="${i}">${t}</button>`).join('')}</div>
-  <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-   <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px">${total[1]}</span><div style="font-size:13px">有出席的人</div></div>
-   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${pct(total[1], total[0])}</span><div style="font-size:13px">出席率（${total[0]} 人）</div></div>
-   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${total[2]}</span><div style="font-size:13px">總人次</div></div></div>
+  <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+   <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px" data-n="ppl">${total[1]}</span><div style="font-size:13px">出席人數（人）</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px" data-n="times">${total[2]}</span><div style="font-size:13px">出席人次</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)" data-n="evs">${evs.length}</span><div style="font-size:13px">活動場次</div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${pct(total[1], total[0])}</span><div style="font-size:13px">出席率（${total[0]} 人）</div></div></div>
+  ${lost ? `<p class="card datawarn">有 ${lost} 筆紀錄對不出是名單上的哪一位，沒有算進人數和人次，等「資料核對」處理。</p>` : ''}
   <section class="sec"><div class="sechead"><h2>各地區・${esc(ym.replace('-', '.'))}</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">地區</th><th scope="col">人數</th><th scope="col">有出席</th><th scope="col">出席率</th><th scope="col">人次</th></tr></thead><tbody>
    ${hqs.map(h => { const inH = ar.filter(a => (a.staff ? '區級' : a.hq) === h); return inH.map(a => tr(esc(aName(a.name)), rowOf(a))).join('') + (h === '區級' ? '' : tr(esc(h) + ' 小計', sum(inH), 'sub')); }).join('')}
    ${tr('全區合計', total, 'tot')}</tbody></table></div></section>
   <section class="sec"><div class="sechead"><h2>各場活動</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">活動</th>${hqs.filter(h => h !== '區級').map(h => `<th scope="col">${esc(h.replace('本部', ''))}</th>`).join('')}<th scope="col">合計</th></tr></thead><tbody>
-   ${evs.map(k => { const [d, t] = [k.slice(0, 10), k.slice(11)]; const rr = rs.filter(r => r.d === d && evN(r.ev) === evN(t)); return `<tr><th scope="row">${esc(mdS(d))} ${esc(t)}</th>${hqs.filter(h => h !== '區級').map(h => `<td>${rr.filter(r => hqOfArea(r.area) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`; }).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
+   ${evs.map(({ rr, t }) => `<tr><th scope="row">${esc(t)}</th>${hqs.filter(h => h !== '區級').map(h => `<td>${rr.filter(r => hqOfRec(r) === h).length}</td>`).join('')}<td><b>${rr.length}</b></td></tr>`).join('') || `<tr><td colspan="9" style="text-align:left;color:var(--mute)">這個月還沒有點名紀錄。</td></tr>`}</tbody></table></div></section>
   <section class="sec"><div class="sechead"><h2>誰出席了什麼</h2></div>
    <div class="chips" style="padding:0 0 10px">${[['ev', '按活動看'], ['p', '按人看']].map(([k, t]) => `<button class="chip ${(st.v || 'ev') === k ? 'on' : ''}" data-sv="${k}">${t}</button>`).join('')}</div>
-   ${!rs.length ? '<p class="card" style="color:var(--mute)">這個月還沒有點名紀錄。</p>' : (st.v || 'ev') === 'ev' ? evs.map(k => { const [d, t] = [k.slice(0, 10), k.slice(11)]; const rr = rs.filter(r => r.d === d && evN(r.ev) === evN(t)); const by = {}; rr.forEach(r => { const g = aName(strip(r.area) || '幹部'); (by[g] = by[g] || []).push(r.name); }); return `<details class="card who"><summary><b>${esc(mdS(d))} ${esc(t)}</b><span class="tag b">${rr.length} 人</span></summary>${Object.entries(by).map(([g, ns]) => `<div class="whog"><small>${esc(g)}・${ns.length}</small><div>${ns.map(esc).join('、')}</div></div>`).join('')}</details>`; }).join('')
-    : (() => { const pm = {}; rs.forEach(r => { const k = r.name + '|' + strip(r.area); (pm[k] = pm[k] || { name: r.name, area: r.area, ev: [] }).ev.push(r); }); return `<div class="list">${Object.values(pm).map(x => (x.ev.sort((a, b) => b.d.localeCompare(a.d)), x)).sort((a, b) => b.ev[0].d.localeCompare(a.ev[0].d) || b.ev.length - a.ev.length || a.name.localeCompare(b.name, 'zh-Hant')).map(x => `<div class="row" style="align-items:flex-start"><div class="main"><b>${esc(x.name)} <span class="tag b" style="font-size:11px">${x.ev.length} 場</span></b><small>${esc(aName(strip(x.area) || '幹部'))}</small><small style="color:var(--ink);margin-top:4px">${x.ev.map(r => esc(mdS(r.d) + ' ' + r.ev)).join('、')}</small></div></div>`).join('')}</div>`; })()}</section>
+   ${!rs.length ? '<p class="card" style="color:var(--mute)">這個月還沒有點名紀錄。</p>' : (st.v || 'ev') === 'ev' ? evs.map(({ rr, t }) => { const by = {}; rr.forEach(r => { const g = aName(strip(r.area) || '幹部'); (by[g] = by[g] || []).push(r.name); }); return `<details class="card who"><summary><b>${esc(t)}</b><span class="tag b">${rr.length} 人</span></summary>${Object.entries(by).map(([g, ns]) => `<div class="whog"><small>${esc(g)}・${ns.length}</small><div>${ns.map(esc).join('、')}</div></div>`).join('')}</details>`; }).join('')
+    : (() => { const pm = {}; rs.forEach(r => { const k = r.x || !recP(r) ? r.name + '|' + strip(r.area) + '|?' : recP(r); (pm[k] = pm[k] || { name: r.name, area: r.area, ev: [] }).ev.push(r); }); return `<div class="list">${Object.values(pm).map(x => (x.ev.sort((a, b) => b.d.localeCompare(a.d)), x)).sort((a, b) => b.ev[0].d.localeCompare(a.ev[0].d) || b.ev.length - a.ev.length || a.name.localeCompare(b.name, 'zh-Hant')).map(x => `<div class="row" style="align-items:flex-start"><div class="main"><b>${esc(x.name)} <span class="tag b" style="font-size:11px">${x.ev.length} 場</span></b><small>${esc(aName(strip(x.area) || '幹部'))}${(w => w && w.p.group ? '・' + esc(w.p.group) : '')(who.get(recP(x.ev[0])))}</small><small style="color:var(--ink);margin-top:4px">${x.ev.map(r => esc(mdS(r.d) + ' ' + r.ev)).join('、')}</small></div></div>`).join('')}</div>`; })()}</section>
   <button class="btn ghost" id="csvDl" style="margin:16px 20px 0;width:calc(100% - 40px)">下載這個月的出席紀錄（Excel 可開）</button>
-  <p class="note">「有出席」是這個月至少來過一場的人，「人次」是所有場次加起來。資料來自各幹部在活動點名打的勾。</p>`;
+  <p class="note">「人數」是這個月至少來過一場的人；「人次」是每一場來的人加起來；「場次」是有點名的活動場數。例如一個人來兩場：2 場、2 人次、1 人。資料來自各幹部在活動點名打的勾。</p>`;
 };
 
 pages.students = () => {
@@ -643,11 +812,11 @@ pages.students = () => {
   <div class="tabs" style="grid-template-columns:repeat(4,minmax(0,1fr))">${['大學部', '研究生部', '高中部', '國中部'].map(t => `<button class="${st.t === t ? 'on' : ''}" data-st="${t}">${t}</button>`).join('')}</div>
   <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
    <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px">${ps.length}</span><div style="font-size:13px">${st.t}人數</div></div>
-   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${ps.filter(p => p.month).length}</span><div style="font-size:13px">本月有出席</div></div>
-   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !p.month).length}</span><div style="font-size:13px">待鼓勵</div></div></div>
+   <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${ps.filter(p => attNow(p).yes).length}</span><div style="font-size:13px">本月有出席</div></div>
+   <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !attNow(p).yes).length}</span><div style="font-size:13px">本月未出席</div></div></div>
   <section class="sec"><div class="sechead"><h2>活動提醒</h2></div>${sEvs.length ? `<div class="list">${sEvs.map(e => `<a class="row" href="#calendar" style="color:var(--ink)"><span class="num" style="font-size:18px;color:${evColor(e.hq)};width:50px;flex:none">${md(e.d)}</span><div class="main"><b style="font-size:15px">${esc(e.t)}</b><small>週${WK[e.d.getDay()]}・${[e.s ? esc(e.s) : '整天', esc(e.p)].filter(Boolean).join('・')}</small></div></a>`).join('')}</div>` : `<div class="card" style="color:var(--mute);font-size:14px">近期日曆上沒有${st.t}的活動。Google 日曆的活動標題寫上「${st.t}」，這裡就會自動列出來。</div>`}</section>
   <section class="sec"><div class="sechead"><h2>2027 年度企畫</h2></div><div class="card" style="border:1.5px dashed #D0D5DD;box-shadow:none;background:transparent"><b>整年企畫內容待補上</b><p style="margin:4px 0 0;font-size:14px;color:var(--mute)">收到明年度企畫書後，這裡會列出${st.t}每個月的主題和重點活動。</p></div></section>
-  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div><span class="tag ${p.month ? 'b' : 'y'}">${p.month ? '本月出席 ' + p.month + ' 次' : '本月未出席'}</span>${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
+  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}${twinTag(p)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div>${(x => `<span class="tag ${x.yes ? 'b' : 'y'}" style="white-space:normal;text-align:center">${x.yes ? '本月' + attTxt(x) : '本月未出席'}</span>`)(attNow(p))}${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
 };
 
 /* ---------- 創價班年度企劃（內容登入後才從後台讀，不放在公開的程式裡）---------- */
@@ -816,19 +985,17 @@ const LEVELS = { '區級以上': '只有區男子部長、企劃長、區副男�
 const lvOf = lv => lv === '區級' || lv === '區級以上' ? '區級以上' : '地區級以上';
 const canSee = lv => lvOf(lv) === '地區級以上' || role.lvl === 0;
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-const thisMonth = () => today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
 const liveDocs = () => live() && Array.isArray(auth.docs);
 /* ---------- 下次聯絡：到期的出現在寫紀錄那位幹部的首頁 ---------- */
 function dueList() {
   if (!live() || !Array.isArray(auth.cares) || !auth.me) return [];
-  const latest = {};
-  auth.cares.forEach(c => { const k = c.name + '|' + strip(c.area); if (!latest[k] || (c.d + c.at) > (latest[k].d + latest[k].at)) latest[k] = c; });
-  const t = ymd(today), me = auth.me.name;
-  return Object.values(latest).filter(c => c.next && c.next <= t && c.by === me).sort((a, b) => a.next.localeCompare(b.next));
+  careIx();
+  return auth.cares.filter(c => c.rem === 'open' && c.mine && c.next <= ymd(today)).sort((a, b) => a.next.localeCompare(b.next));
 }
 function dueCard() {
   const l = dueList(); if (!l.length) return '';
-  return `<section class="sec"><div class="sechead"><h2>今天要聯絡</h2><a href="#encourage" style="font-size:14px;font-weight:700">去鼓勵 →</a></div><div class="list">${l.slice(0, 6).map(c => `<a class="row" href="#encourage" style="color:var(--ink)"><div class="main"><b>${esc(c.name)}</b><small>${esc(aName(strip(c.area)))}・上次${esc(c.kind)} ${esc(mdS(c.d))}${c.text ? '：' + esc(c.text.slice(0, 24)) + (c.text.length > 24 ? '…' : '') : ''}</small></div><span class="tag ${c.next < ymd(today) ? 'r' : 'y'}">${c.next < ymd(today) ? '過了 ' + Math.round((today - parseD(c.next)) / 864e5) + ' 天' : '今天'}</span></a>`).join('')}${l.length > 6 ? `<p style="padding:10px 14px;margin:0;font-size:13px;color:var(--mute)">還有 ${l.length - 6} 位</p>` : ''}</div></section>`;
+  const t = ymd(today), late = l.filter(c => c.next < t).length;
+  return `<section class="sec"><div class="sechead"><h2>今天要聯絡</h2><span class="sample">${[l.length - late ? `今天到期 ${l.length - late}` : '', late ? `已逾期 ${late}` : ''].filter(Boolean).join('・')}</span></div><div class="list">${l.slice(0, 8).map(c => `<button type="button" class="row evrow" data-goto="${esc(v2() ? c.pid : c.name + '|' + strip(c.area))}"><div class="main"><b>${esc(c.name)}</b><small>${esc(aName(strip(c.area) || '幹部'))}・${c.by === c.own ? '上次' : esc(c.by) + ' '}${esc(c.kind)} ${esc(mdS(c.d))}${c.text ? '：' + esc(c.text.slice(0, 24)) + (c.text.length > 24 ? '…' : '') : ''}</small></div><span class="tag ${c.next < t ? 'r' : 'y'}">${c.next < t ? '逾期 ' + Math.round((today - parseD(c.next)) / 864e5) + ' 天' : '今天'}</span></button>`).join('')}${l.length > 8 ? `<p style="padding:10px 14px;margin:0;font-size:13px;color:var(--mute)">還有 ${l.length - 8} 位，請到鼓勵頁看</p>` : ''}</div></section>`;
 }
 /* ---------- 資料日期、該匯入的提醒 ---------- */
 const ymNum = m => { const [y, mo] = String(m).split('-').map(Number); return y * 12 + mo; };
@@ -841,7 +1008,9 @@ function freshLine() {
 function staleList() {
   const f = auth.fresh; if (!f) return [];
   const last = ymNum(thisMonth()) - 1, out = [];
-  if (!f.att || ymNum(f.att) < last) out.push(`出席資料${f.att ? '只到 ' + (+f.att.slice(5)) + ' 月' : '還沒匯入'}，請匯入上個月的出席.csv`);
+  const mi = monthInfo().filter(x => /^(none|web|part)$/.test(x.st));
+  if (mi.length && Array.isArray((auth.trend || {}).info)) out.push(`出席資料要補：${mi.map(x => mLabel(x.m) + '（' + (x.why || MST[x.st][1]) + '）').join('、')}`);
+  else if (!f.att || ymNum(f.att) < last) out.push(`出席資料${f.att ? '只到 ' + (+f.att.slice(5)) + ' 月' : '還沒匯入'}，請匯入上個月的出席.csv`);
   if (f.roster && daysAgo(f.roster) > 45) out.push(`名單 ${daysAgo(f.roster)} 天沒更新，請重新匯入名單.csv`);
   if (f.goals && daysAgo(f.goals) > 45) out.push(`地區目標 ${daysAgo(f.goals)} 天沒更新`);
   return out;
@@ -852,7 +1021,7 @@ function adminCard() {
   const n = (auth.apps || []).length, st = staleList();
   return `<section class="sec"><div class="card" style="border:2px solid var(--ink);display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">管理（只有區男子部長、區企劃長看得到）</b>
    ${st.map(t => `<div style="background:#FFF4D1;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700">⚠ ${esc(t)}</div>`).join('')}
-   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="chip ${n ? 'on' : ''}" href="#approve" style="justify-content:center;font-size:14px">登入申請${n ? ' ' + n : ''}</a><a class="chip" href="#logins" style="justify-content:center;font-size:14px">登入狀況</a></div>${auth.perf ? `<small style="color:var(--mute)">這次登入等了 ${(auth.perf.all / 1000).toFixed(1)} 秒${auth.perf.srv ? `（後台 ${(auth.perf.srv / 1000).toFixed(1)} 秒）` : ''}</small>` : ''}</div></section>`;
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="chip ${n ? 'on' : ''}" href="#approve" style="justify-content:center;font-size:14px">登入申請${n ? ' ' + n : ''}</a><a class="chip" href="#logins" style="justify-content:center;font-size:14px">登入狀況</a>${v2() ? '<a class="chip" href="#check" style="justify-content:center;font-size:14px;grid-column:1/-1">資料核對（同名、舊紀錄、出席資料）</a>' : ''}</div>${auth.perf ? `<small style="color:var(--mute)">這次登入等了 ${(auth.perf.all / 1000).toFixed(1)} 秒${auth.perf.srv ? `（後台 ${(auth.perf.srv / 1000).toFixed(1)} 秒）` : ''}</small>` : ''}</div></section>`;
 }
 /* ---------- 登入狀況 ---------- */
 pages.logins = () => {
@@ -882,32 +1051,34 @@ pages.logins = () => {
 // 每人每月出席次數 = 學會系統匯出的「出席」＋網站上點名的紀錄
 function trendData() {
   const T = live() && auth.trend; if (!T || !T.months) return null;
-  const M = T.months, recM = {};
-  const ppl = myPeople().map(p => { const h = M.map((m, i) => ((p.h || [])[i] || 0) + recsOf(p.name, p.area).filter(r => r.d.startsWith(m)).length); h.forEach((n, i) => { if (n) recM[M[i]] = 1; }); return Object.assign({}, p, { hh: h }); });
-  const have = new Set([...(T.have || []), ...Object.keys(recM)]);
-  const missing = M.slice(0, -1).filter(m => !have.has(m));
-  return { M, ppl, have, missing };
+  const M = T.months, info = monthInfo();
+  const ppl = myPeople().map(p => Object.assign({}, p, { hh: M.map(m => { const a = attOf(p, m); return Math.max(a.imp, a.web); }) }));
+  const missing = M.filter(m => /^(none|web|part)$/.test((info.find(x => x.m === m) || {}).st));
+  return { M, ppl, info, missing };
 }
 const mLabel = m => (+m.slice(5)) + '月';
 pages.trend = () => {
   const D = trendData();
   const body = !D ? '' : (() => {
-    const { M, ppl, missing } = D, L = M.length - 1;
+    const { M, ppl, missing, info } = D, L = M.length - 1, sure = !missing.includes(M[L - 1]) && !missing.includes(M[L - 2]);
     const areaRows = myAreas().filter(a => !a.staff && !a.extra || a.people.length).map(a => { const ps = ppl.filter(p => p.area === a.name && (!a.br || strip(p.br) === strip(a.br))); return { a, n: ps.length, c: M.map((_, i) => ps.filter(p => p.hh[i] > 0).length) }; }).filter(r => r.n);
     const max = Math.max(1, ...areaRows.flatMap(r => r.c));
     const tot = M.map((_, i) => ppl.filter(p => p.hh[i] > 0).length);
     const delta = r => r.c[L - 1] - r.c[L - 2];
-    const lapsed = ppl.filter(p => p.hh.slice(0, L - 1).filter(n => n > 0).length >= 2 && !p.hh[L - 1] && !p.hh[L]).sort((x, y) => y.hh.reduce((a, b) => a + b, 0) - x.hh.reduce((a, b) => a + b, 0));
+    const lapsed = ppl.filter(p => lapsedH(p.hh)).sort((x, y) => y.hh.reduce((a, b) => a + b, 0) - x.hh.reduce((a, b) => a + b, 0));
     const bars = c => `<span class="tbars" aria-hidden="true">${c.map((n, i) => `<i style="height:${Math.max(2, Math.round(n / max * 28))}px;${i === L ? 'opacity:.45' : ''}"></i>`).join('')}</span>`;
-    return `${missing.length ? `<p class="card" style="margin:16px 20px 0;background:#FFF4D1;font-size:14px"><b>資料還不完整：</b>缺 ${missing.map(mLabel).join('、')} 的出席資料。請到學會系統匯出這幾個月的出席.csv，匯入「出席」分頁（附加，不要取代），趨勢才會準。</p>` : ''}
-    <section class="sec"><div class="sechead"><h2>每月有出席的人數</h2><small style="color:var(--mute)">${mLabel(M[L])}還沒過完</small></div>
-     <div class="card" style="padding:12px 14px"><div class="trow th"><span>地區</span>${M.map(m => `<span>${mLabel(m)}</span>`).join('')}<span>增減</span></div>
-     <div class="trow tot"><b>合計（${ppl.length} 人）</b>${tot.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}<span class="${tot[L - 1] - tot[L - 2] >= 0 ? 'up' : 'dn'}">${tot[L - 1] - tot[L - 2] >= 0 ? '▲' : '▼'}${Math.abs(tot[L - 1] - tot[L - 2])}</span></div>
-     ${areaRows.map(r => `<div class="trow"><span><b>${esc(aName(strip(r.a.name)))}</b>${bars(r.c)}</span>${r.c.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}<span class="${delta(r) >= 0 ? 'up' : 'dn'}">${delta(r) === 0 ? '—' : (delta(r) > 0 ? '▲' : '▼') + Math.abs(delta(r))}</span></div>`).join('')}
-     <p style="margin:8px 0 0;font-size:12px;color:var(--mute)">增減＝${mLabel(M[L - 1])}比${mLabel(M[L - 2])}。</p></div></section>
-    <section class="sec"><div class="sechead"><h2>以前常來、最近沒來</h2><span class="tag r">${lapsed.length} 位</span></div>
+    const dl = n => sure ? `<span class="${n >= 0 ? 'up' : 'dn'}">${n === 0 ? '—' : (n > 0 ? '▲' : '▼') + Math.abs(n)}</span>` : '<span class="ck">待核對</span>';
+    return `<section class="sec"><div class="sechead"><h2>每個月的資料狀態</h2></div><div class="card mstat">${info.map(x => `<div><span aria-hidden="true">${MST[x.st][0]}</span><b>${mLabel(x.m)}</b><span>${MST[x.st][1]}${x.why ? '：' + esc(x.why) : ''}${x.st === 'now' ? `，統計到 ${md(today)}` : ''}${x.on ? `<small>最後匯入 ${esc(mdS(x.on))}</small>` : x.n ? '<small>更新前就匯入，沒有記到日期</small>' : ''}</span></div>`).join('')}</div>
+     ${missing.length ? `<p class="card datawarn" style="margin:10px 0 0"><b>資料還不完整：</b>${missing.map(mLabel).join('、')}的學會出席資料要補。請到學會系統匯出這幾個月的出席.csv，匯入「出席」分頁（附加，不要取代）。補好前，那幾個月的人數會偏少，增減先標「待核對」。</p>` : ''}</section>
+    <section class="sec"><div class="sechead"><h2>每月有出席的人數</h2><small style="color:var(--mute)">${mLabel(M[L])}統計到 ${md(today)}</small></div>
+     <div class="card" style="padding:12px 14px"><div class="trow th"><span>地區</span>${M.map(m => `<span>${mLabel(m)}${missing.includes(m) ? '*' : ''}</span>`).join('')}<span>增減</span></div>
+     <div class="trow tot"><b>合計（${ppl.length} 人）</b>${tot.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}${dl(tot[L - 1] - tot[L - 2])}</div>
+     ${areaRows.map(r => `<div class="trow"><span><b>${esc(aName(strip(r.a.name)))}</b>${bars(r.c)}</span>${r.c.map((n, i) => `<span${i === L ? ' class="cur"' : ''}>${n}</span>`).join('')}${dl(delta(r))}</div>`).join('')}
+     <p style="margin:8px 0 0;font-size:12px;color:var(--mute)">增減＝${mLabel(M[L - 1])}比${mLabel(M[L - 2])}。學會系統匯入或網站點名，有一邊有就算出席。${missing.length ? '有 * 的月份資料還不完整。' : ''}</p></div></section>
+    <section class="sec"><div class="sechead"><h2>以前常來、最近沒來${sure ? '' : '（待核對）'}</h2><span class="tag ${sure ? 'r' : 'y'}">${lapsed.length} 位</span></div>
+     ${sure ? '' : `<p class="card datawarn" style="margin:0 0 8px">上兩個月的學會出席資料還不完整，這些人可能其實有來。補好資料前請當參考。</p>`}
      <p style="margin:0 0 8px;font-size:13px;color:var(--mute)">${mLabel(M[0])}到${mLabel(M[L - 2])}至少來過 2 個月，但${mLabel(M[L - 1])}、${mLabel(M[L])}都沒來。優先關心他們。</p>
-     <div class="list">${lapsed.slice(0, 60).map(p => `<a class="row" href="#encourage" style="color:var(--ink)"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${p.group ? '・' + esc(p.group) : ''}</small></div><span style="font-size:12px;color:var(--mute);white-space:nowrap">${p.hh.map(n => n ? '●' : '○').join('')}</span></a>`).join('') || '<p style="padding:14px;color:var(--mute)">沒有，很好！</p>'}</div></section>`;
+     <div class="list">${lapsed.slice(0, 60).map(p => `<a class="row" href="#encourage" data-goto="${esc(pk(p))}" style="color:var(--ink)"><div class="main"><b>${esc(p.name)}</b><small>${esc(aName(strip(p.area)))}${p.group ? '・' + esc(p.group) : ''}</small></div><span style="font-size:12px;color:var(--mute);white-space:nowrap">${p.hh.map(n => n ? '●' : '○').join('')}</span></a>`).join('') || '<p style="padding:14px;color:var(--mute)">沒有，很好！</p>'}</div></section>`;
   })();
   return `${head('home', '出席趨勢')}
   ${title('TREND', '', '出席', '趨勢', '最近 6 個月，各地區有出席的人數。')}${gate()}
@@ -920,8 +1091,8 @@ pages.report = () => {
   const g = auth.goals && auth.goals.goals || [], sign = auth.goals ? auth.goals.sign : null;
   const ppl = D ? D.ppl : myPeople();
   const careOn = Array.isArray(auth.cares);
-  const need = ppl.filter(needCare), cared = careOn ? need.filter(caredNow).length : 0;
-  const areasR = myAreas().filter(a => !a.staff && !a.extra || a.people.length).map(a => { const ps = ppl.filter(p => p.area === a.name && (!a.br || strip(p.br) === strip(a.br))); const nd = ps.filter(needCare); return { name: aName(strip(a.name)), n: ps.length, last: D ? ps.filter(p => p.hh[L - 1] > 0).length : 0, cur: D ? ps.filter(p => p.hh[L] > 0).length : ps.filter(p => p.month).length, need: nd.length, cared: careOn ? nd.filter(caredNow).length : 0 }; }).filter(r => r.n);
+  const C = careStats(ppl), need = C.need, cared = careOn ? C.cared.length : 0;
+  const areasR = myAreas().filter(a => !a.staff && !a.extra || a.people.length).map(a => { const ps = ppl.filter(p => p.area === a.name && (!a.br || strip(p.br) === strip(a.br))); const c = careStats(ps); return { name: aName(strip(a.name)), n: ps.length, last: D ? ps.filter(p => p.hh[L - 1] > 0).length : 0, cur: D ? ps.filter(p => p.hh[L] > 0).length : ps.filter(p => attNow(p).yes).length, need: c.need.length, cared: careOn ? c.cared.length : 0, pend: c.pend.length }; }).filter(r => r.n);
   const pct = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
   const now = new Date();
   return `<div class="report">
@@ -929,11 +1100,11 @@ pages.report = () => {
   ${g.length || sign != null ? `<h2>廣布目標</h2><div class="rp-grid">${g.map(x => `<div class="rp-k"><span>${esc(x.n)}</span><b>${x.a}<small> / ${x.g}</small></b><i><em style="width:${x.g ? Math.min(100, Math.round(x.a / x.g * 100)) : 0}%"></em></i><small>${pct(x.a, x.g)}</small></div>`).join('')}${sign != null ? `<div class="rp-k"><span>今年新簽卡</span><b>${sign}<small> 人</small></b></div>` : ''}</div>` : ''}
   <h2>出席與關懷</h2>
   <div class="rp-grid">${D ? `<div class="rp-k"><span>${mLabel(M[L - 1])}有出席</span><b>${ppl.filter(p => p.hh[L - 1] > 0).length}<small> 人</small></b><small>${pct(ppl.filter(p => p.hh[L - 1] > 0).length, ppl.length)}</small></div><div class="rp-k"><span>${mLabel(M[L])}到目前</span><b>${ppl.filter(p => p.hh[L] > 0).length}<small> 人</small></b></div>` : ''}
-   <div class="rp-k"><span>兩個月沒出席</span><b>${need.length}<small> 人</small></b></div>${careOn ? `<div class="rp-k"><span>本月已關心</span><b>${cared}<small> / ${need.length}</small></b><small>${pct(cared, need.length)}</small></div>` : ''}</div>
-  <table class="rp-t"><thead><tr><th>地區</th><th>人數</th>${D ? `<th>${mLabel(M[L - 1])}出席</th>` : ''}<th>${D ? mLabel(M[L]) : '本月'}出席</th><th>待關心</th>${careOn ? '<th>已關心</th>' : ''}</tr></thead>
-   <tbody>${areasR.map(r => `<tr><td>${esc(r.name)}</td><td>${r.n}</td>${D ? `<td>${r.last}</td>` : ''}<td>${r.cur}</td><td>${r.need}</td>${careOn ? `<td>${r.cared}</td>` : ''}</tr>`).join('')}</tbody></table>
-  ${D && D.missing.length ? `<p class="rp-note">註：缺 ${D.missing.map(mLabel).join('、')} 的出席資料。</p>` : ''}
-  <p class="rp-note">資料：學會系統匯出${auth.fresh && auth.fresh.roster ? '（名單 ' + esc(mdS(auth.fresh.roster)) + '）' : ''}＋網站點名、關懷紀錄。本頁只有統計數字。</p></div>`;
+   <div class="rp-k"><span>應關心（${noAttTxt()}）</span><b>${need.length}<small> 人</small></b></div>${careOn ? `<div class="rp-k"><span>本月已關心</span><b>${cared}<small> / ${need.length}</small></b><small>${pct(cared, need.length)}</small></div><div class="rp-k"><span>待關心</span><b>${C.pend.length}<small> 人</small></b></div>` : ''}</div>
+  <table class="rp-t"><thead><tr><th>地區</th><th>人數</th>${D ? `<th>${mLabel(M[L - 1])}出席</th>` : ''}<th>${D ? mLabel(M[L]) : '本月'}出席</th><th>應關心</th>${careOn ? '<th>已關心</th><th>待關心</th>' : ''}</tr></thead>
+   <tbody>${areasR.map(r => `<tr><td>${esc(r.name)}</td><td>${r.n}</td>${D ? `<td>${r.last}</td>` : ''}<td>${r.cur}</td><td>${r.need}</td>${careOn ? `<td>${r.cared}</td><td>${r.pend}</td>` : ''}</tr>`).join('')}</tbody></table>
+  ${D && D.missing.length ? `<p class="rp-note">註：${D.missing.map(m => mLabel(m) + '（' + MST[(D.info.find(x => x.m === m) || {}).st || 'none'][1] + '）').join('、')} 的學會出席資料還不完整，人數可能偏少。${mLabel(M[L])}統計到 ${md(today)}。</p>` : ''}
+  <p class="rp-note">資料：學會系統匯出${auth.fresh && auth.fresh.roster ? '（名單 ' + esc(mdS(auth.fresh.roster)) + '）' : ''}＋網站點名（一邊有就算出席）、關懷紀錄。應關心＝已關心＋待關心。本頁只有統計數字。</p></div>`;
 };
 const D_SET = () => (window.DATA && window.DATA.settings) || {};
 /* ---------- 第一次登入的簡單教學 ---------- */
@@ -962,9 +1133,9 @@ async function checkVer() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
     if (j && j.v && j.v !== window.APP_VER) {
-      const go = () => location.replace(location.pathname + '?v=' + j.v + (inLine ? '&openExternalBrowser=1' : '') + location.hash);
+      const go = () => { if (attPend()) return toast('還有點名沒存好，等上面變成 🟢 再更新'); leaving = true; location.replace(location.pathname + '?v=' + j.v + (inLine ? '&openExternalBrowser=1' : '') + location.hash); };
       const ae = document.activeElement, typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
-      const quiet = !typing && !document.getElementById('docView') && !document.getElementById('tour') && !/^#(attend|encourage|approve)/.test(location.hash);
+      const quiet = !typing && !attPend() && !document.getElementById('docView') && !document.getElementById('tour') && !/^#(attend|encourage|approve)/.test(location.hash);
       if (quiet) return go();
       if (!document.getElementById('newVer')) { const b = document.createElement('button'); b.id = 'newVer'; b.className = 'newver'; b.textContent = '網站有新版，點這裡更新'; b.onclick = go; document.body.appendChild(b); }
     }
@@ -975,7 +1146,7 @@ function checkDay() {
   let d; try { d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date()); } catch (e) { return; }
   if (d === ymd(today)) return;
   const ae = document.activeElement, typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
-  if (!typing && !document.getElementById('docView') && !document.getElementById('tour')) location.reload();
+  if (!typing && !attPend() && !document.getElementById('docView') && !document.getElementById('tour')) location.reload();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkDay(); checkVer(); } });
 setInterval(checkDay, 10 * 60 * 1000);
@@ -1038,6 +1209,35 @@ async function sendApply(fd) {
   } catch (e) { toast('網路有問題，請再試一次'); }
   rerender();
 }
+/* ---------- 資料核對：分不出是誰、是哪一場的舊紀錄，由區男子部長、企劃長選 ---------- */
+pages.check = () => {
+  const st = pages.check.st || (pages.check.st = { d: null, busy: false, err: '' });
+  if (live() && auth.admin && v2() && !st.d && !st.busy && !st.err) { st.busy = true; checkApi({ action: 'check' }); }
+  const d = st.d, info = monthInfo();
+  const item = (x, i) => `<form class="card ckForm" data-i="${i}"><small>${{ rec: '出席紀錄', care: '關懷紀錄', role: '活動擔當' }[x.tab]}・第 ${x.row} 列</small><b>${esc(mdS(x.d))} ${esc([x.name, x.t].filter(Boolean).join('・'))}</b><small>表上的單位：${esc(x.unit)}</small>
+    ${x.pc ? `<div>是哪一位？</div>${x.pc.map(c => `<label class="ckopt"><input type="radio" name="pid" value="${esc(c.id)}"><span>${esc(c.t)}</span></label>`).join('')}` : ''}${x.ec ? `<div>是哪一場？</div>${x.ec.map(c => `<label class="ckopt"><input type="radio" name="eid" value="${esc(c.id)}"><span>${esc(c.t)}</span></label>`).join('')}` : ''}<button class="btn" type="submit">確定</button></form>`;
+  return `${head('home', '資料核對')}
+  ${title('CHECK', '資料', '核對', '', '同名的人、同名的活動、還沒補齊的出席資料，在這裡確認。')}${gate()}
+  ${!live() ? '' : !auth.admin ? '<p class="card" style="margin:16px 20px 0">只有區男子部長、區男子部企劃長看得到這頁。</p>' : !v2() ? '<p class="card" style="margin:16px 20px 0">後台更新後就能用。</p>' : `
+  <section class="sec"><div class="sechead"><h2>每個月的學會出席資料</h2></div><div class="card mstat">${info.map(x => `<div><span aria-hidden="true">${MST[x.st][0]}</span><b>${mLabel(x.m)}</b><span>${MST[x.st][1]}${x.why ? '：' + esc(x.why) : ''}${x.on ? `<small>最後匯入 ${esc(mdS(x.on))}</small>` : ''}</span></div>`).join('')}</div></section>
+  ${st.err ? `<div class="card" style="margin:16px 20px 0"><p role="alert" style="margin:0 0 12px">${esc(st.err)}</p><button class="btn" data-ck="again">再試一次</button></div>` : !d ? '<p class="card" style="margin:16px 20px 0">讀取中…</p>' : `
+  <section class="sec"><div class="sechead"><h2>要人選的紀錄</h2><span class="tag ${d.total ? 'r' : 'b'}">${d.total} 筆</span></div>${d.items.length ? `<div style="display:grid;gap:12px">${d.items.map(item).join('')}</div>${d.total > d.items.length ? '<p class="note" style="margin:8px 0 0">先列 200 筆，處理完會再出現後面的。</p>' : ''}` : '<p class="card" style="margin:0">沒有，全部都對得起來。</p>'}
+   ${d.gone ? `<p class="note" style="margin:8px 0 0">另有 ${d.gone} 筆出席紀錄的人已經不在名單上，紀錄保留，不算進統計。</p>` : ''}</section>
+  <section class="sec"><div class="sechead"><h2>把識別碼寫進舊紀錄</h2></div><div class="card"><p style="margin:0 0 10px;font-size:14px">舊紀錄還有 <b>${d.blank}</b> 筆沒有識別碼。不補也能正常用（網站每次自動對），補了以後改名、換地區會更穩。按下去會先備份整份試算表，再只填新加的識別碼欄位，原本的內容都不改。</p>${d.backup ? `<p style="margin:0 0 10px;font-size:13px;color:var(--mute)">上次：${esc(d.backup)}</p>` : ''}<button class="btn" data-ck="fill"${st.busy || !d.blank ? ' disabled' : ''} style="width:100%">${st.busy ? '處理中…' : d.blank ? '備份並補上識別碼' : '都補好了'}</button></div></section>
+  ${d.twins.length ? `<section class="sec"><div class="sechead"><h2>同一個單位的同名夥伴</h2></div><div class="list">${d.twins.map(t => `<div class="row"><div class="main"><b>${esc(t.name)}</b>${t.list.map(u => `<small>${esc(u)}</small>`).join('')}${t.sure ? '' : '<small style="color:var(--r)">名單上沒有會員編號，之後換組可能分不出來。請在「名單」分頁補「會員編號」欄。</small>'}</div></div>`).join('')}</div></section>` : ''}
+  ${d.notes.length ? `<section class="sec"><div class="sechead"><h2>系統自動判斷的</h2></div><div class="list">${d.notes.map(t => `<div class="row"><div class="main"><b>${esc(t.name)}</b><small>${esc(t.unit)}</small><small style="color:var(--ink)">${esc(t.note)}</small></div></div>`).join('')}</div></section>` : ''}
+  <section class="sec"><div class="sechead"><h2>學會系統和網站點名比一比</h2></div><div class="card tblw"><table class="tbl"><thead><tr><th scope="col">月份</th><th scope="col">兩邊都有</th><th scope="col">只有系統</th><th scope="col">只有點名</th></tr></thead><tbody>${d.months.map(m => `<tr><th scope="row">${mLabel(m.m)}</th><td>${m.both}</td><td>${m.imp}</td><td>${m.web}</td></tr>`).join('') || '<tr><td colspan="4">還沒有資料。</td></tr>'}</tbody></table>
+   ${d.months.filter(m => m.web && m.names.length && (info.find(x => x.m === m.m) || {}).st === 'full').map(m => `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;font-size:14px">${mLabel(m.m)}有點名、系統卻沒有的 ${m.web} 位</summary><p style="margin:6px 0 0;font-size:14px">${m.names.map(esc).join('、')}${m.web > m.names.length ? '…' : ''}</p></details>`).join('')}<p class="note" style="margin:8px 0 0">單位是人數。系統資料完整的月份，如果有人「只有點名」，可能是學會系統漏登，可以拿名單去補。</p></div></section>
+  ${d.impBadN ? `<section class="sec"><div class="sechead"><h2>匯入的出席對不到人</h2><span class="tag y">${d.impBadN} 筆</span></div><div class="list">${d.impBad.map(r => `<div class="row"><div class="main"><b>${esc(r.name)}</b><small>${mLabel(r.m)}・${esc(r.unit)}・${r.n} 次</small></div><span class="tag ${r.amb ? 'r' : 'g'}">${r.amb ? '同名分不出' : '名單上沒有'}</span></div>`).join('')}</div><p class="note" style="margin:8px 0 0">同名的在「出席」分頁填上「組」或「會員編號」欄就分得出來；單位換了的，改成跟「名單」一樣。</p></section>` : ''}`}`}`;
+};
+async function checkApi(body) {
+  const st = pages.check.st; let j = null;
+  try { j = await api(body, 120e3); } catch (e) {}
+  st.busy = false;
+  if (j && j.ok) { st.d = j.check; st.err = ''; if (body.action === 'ids_fill') toast(`已備份並補上 ${j.filled} 格`); if (body.action === 'check_fix') toast('已選好'); if (body.action !== 'check') { refreshRecs(true); syncAll(true); } }
+  else { const m = !j ? '網路有問題，請再試一次' : j.error === 'backup_failed' ? '備份沒成功，所以什麼都沒有改。請稍後再試。' : errTxt(j.error); if (st.d) toast(m); else st.err = m; if (j && j.error === 'changed') { st.d = null; st.err = ''; } }
+  if (location.hash === '#check') rerender();
+}
 const DOC_KINDS = ['男子部資料', '全國區長會資料', '其他'];
 const kindOf = d => DOC_KINDS.includes(d.kind) ? d.kind : '其他';
 pages.files = () => {
@@ -1072,11 +1272,11 @@ pages.files = () => {
 /* ---------- 路由 ---------- */
 const navMap = { home: 'home', calendar: 'calendar', encourage: 'encourage', roster: 'roster', attend: 'roster', attsum: 'roster', files: 'files' };
 // 還沒登入：只放登入、口號和抽火種，不顯示範例人名、數字和舊活動
-const PAGE_NAMES = { calendar: '行事曆', meetings: '座談會表', encourage: '鼓勵', roster: '名單', attend: '活動點名', attsum: '出席統整表', students: '學生部', sokaban: '創價班', org: '組織層級', files: '傳達事項', trend: '出席趨勢', report: '開會報告', approve: '登入申請', logins: '登入狀況' };
+const PAGE_NAMES = { calendar: '行事曆', meetings: '座談會表', encourage: '鼓勵', roster: '名單', attend: '活動點名', attsum: '出席統整表', students: '學生部', sokaban: '創價班', org: '組織層級', files: '傳達事項', trend: '出席趨勢', report: '開會報告', approve: '登入申請', logins: '登入狀況', check: '資料核對' };
 function guestPage(p) {
   if (p !== 'home') return `${head('home', '首頁')}${title('SIGN IN', '', PAGE_NAMES[p] || '名單', '', '登入後就看得到。')}${gate()}`;
   return `<div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div></div>
-  <section class="hero" aria-label="年度主題">
+  <section class="hero guest" aria-label="年度主題">
     <div class="t"><small>${esc(D.settings.year)}・ROAD TO 100</small><div>${esc(D.settings.theme).replace(' ', '<br>')}</div></div>
     <div class="bt"><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
   </section>
@@ -1090,13 +1290,15 @@ function render() {
   const p = pages[r] ? r : 'home';
   app.innerHTML = LIVE && !live() && p !== 'fire' ? guestPage(p) : pages[p]();
   if (p === 'org' && (!LIVE || live())) orgAfter();
-  mountBtn();
+  mountBtn(); attShow();
+  document.body.classList.toggle('guest', LIVE && !live() && p !== 'fire');
   const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
   document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   if (moreBtn) moreBtn.classList.toggle('on', !document.querySelector('#nav a.m.on'));
   document.title = '台中中區男子部';
 }
-function rerender() { const y = scrollY; render(); scrollTo(0, y); }
+// 重畫後游標留在原本的搜尋框
+function rerender() { const y = scrollY, ae = document.activeElement, id = ae && app.contains(ae) && ae.id, v = id && ae.value; render(); scrollTo(0, y); if (id && v !== undefined) { const n = document.getElementById(id); if (n && n.value === v && n.tagName === 'INPUT') n.focus({ preventScroll: true }); } }
 /* ---------- 手機底部選單：4 個常用＋「更多」，往下捲自動收起 ---------- */
 const NAV_IC = { trend: '<path d="M4 19h16"/><path d="M6 15l4-5 3 3 5-7"/>', report: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>', home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', encourage: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>', roster: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/>', files: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', meetings: '<path d="M4 5h16v10H9l-5 4z"/>', attend: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', fire: '<path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/>', students: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', sokaban: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/>', org: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>', more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>' };
 const navSvg = k => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${NAV_IC[k] || ''}</svg>`;
@@ -1114,9 +1316,14 @@ addEventListener('hashchange', () => { if (location.hash === '#fire') delete pag
 app.addEventListener('click', e => {
   const bk = e.target.closest('[data-evback]');
   if (bk) { e.preventDefault(); if (pages.attend.st) pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
+  const go = e.target.closest('[data-goto]');
+  if (go) { e.preventDefault(); return openCare(go.dataset.goto); }
   const t = e.target.closest('button');
   if (!t) return;
   const d = t.dataset;
+  if (d.sync) return syncAll(true, true);
+  if (d.rem !== undefined) { const [act, ...k] = d.rem.split('|'); return remGo(act, k.join('|')); }
+  if (d.ck) { const st = pages.check.st; if (d.ck === 'again') { st.err = ''; return rerender(); } if (d.ck === 'fill' && confirm('先備份整份試算表，再把識別碼填進舊紀錄的空白欄位。原本的內容不會改。開始？')) { st.busy = true; rerender(); checkApi({ action: 'ids_fill' }); } return; }
   if (t.id === 'signOut') return signOut();
   if (t.id === 'signRetry') return auth.retry && auth.retry();
   if (d.calw) { store.set('calW', +d.calw); return rerender(); }
@@ -1128,24 +1335,24 @@ app.addEventListener('click', e => {
   if (t.id === 'copyq') { const s = pages.fire.st, q = s.hand[s.pick]; if (!q) return; navigator.clipboard?.writeText(q.text + '\n—— 池田大作 ' + q.src).then(() => toast('已複製，可以貼給你的鼓勵對象'), () => toast('這裡不能複製，請長按文字複製')); return; }
   if (d.q5) {
     const [act, ...rest] = d.q5.split('|'), key = rest.join('|'), st = pages.encourage.st;
-    const p = myPeople().find(x => x.name + '|' + x.area === key);
+    const p = findP(key);
     if (act === 'no') { st.skip = ''; return rerender(); }
     if (act === 'ask') { st.skip = key; return rerender(); }
     if (!p) return;
-    const area = p.ar0 ?? p.area;
+    const area = p.ar0 ?? p.area, pid = p.id;
     st.skip = '';
-    if (act === 'skip') { const m = store.get('skip5', {}); m[skipKey(p)] = thisMonthStr(); store.set('skip5', m); toast('這個月先略過 ' + p.name + '，下面可以還原'); return rerender(); }
-    if (act === 'unskip') { const m = store.get('skip5', {}); delete m[skipKey(p)]; store.set('skip5', m); toast('已還原'); return rerender(); }
-    if (act === 'done') return careApi({ action: 'care_add', name: p.name, area, kind: '其他', d: ymd(today), text: '已聯絡', next: '' }, '已記下聯絡過 ' + p.name + '，要補寫內容可以按「看全部名單」找他');
-    if (act === 'lost') { if (!confirm('把 ' + p.name + ' 標成失聯？同範圍的幹部都會看到，之後不會再被挑出來。可以在「失聯名單」恢復。')) return; return careApi({ action: 'care_add', name: p.name, area, kind: '失聯', d: ymd(today), text: '', next: '' }, '已標成失聯，可以在失聯名單恢復'); }
-    if (act === 'back') return careApi({ action: 'care_add', name: p.name, area, kind: '恢復', d: ymd(today), text: '', next: '' }, '已恢復，' + p.name + ' 會再出現在要關心的名單');
+    if (act === 'skip') { setSkip(p, true); toast('這個月先略過 ' + p.name + '，下面可以還原'); return rerender(); }
+    if (act === 'unskip') { setSkip(p, false); toast('已還原'); return rerender(); }
+    if (act === 'done') return careApi({ action: 'care_add', pid, done: openRem(p).filter(c => c.mine && c.next <= ymd(today)).map(remKey), name: p.name, area, kind: '其他', d: ymd(today), text: '已聯絡', next: '' }, '已記下聯絡過 ' + p.name + '，要補寫內容可以按「看全部名單」找他');
+    if (act === 'lost') { if (!confirm('把 ' + p.name + ' 標成失聯？同範圍的幹部都會看到，之後不會再被挑出來。可以在「失聯名單」恢復。')) return; return careApi({ action: 'care_add', pid, name: p.name, area, kind: '失聯', d: ymd(today), text: '', next: '' }, '已標成失聯，可以在失聯名單恢復'); }
+    if (act === 'back') return careApi({ action: 'care_add', pid, name: p.name, area, kind: '恢復', d: ymd(today), text: '', next: '' }, '已恢復，' + p.name + ' 會再出現在要關心的名單');
     return;
   }
-  if (d.eall !== undefined) { pages.encourage.st.all = d.eall === '1'; pages.encourage.st.open = ''; render(); return scrollTo(0, 0); }
+  if (d.eall !== undefined) { const st = pages.encourage.st; st.all = d.eall === '1'; st.open = ''; st.rem = null; if (st.all) { st.f = '全部'; st.q = ''; } render(); return scrollTo(0, 0); }
   if (d.ef) { pages.encourage.st.f = d.ef; return rerender(); }
   if (d.ehq) { pages.encourage.st.hq = d.ehq; return rerender(); }
-  if (d.copen) { const st = pages.encourage.st; st.open = st.open === d.copen ? '' : d.copen; return rerender(); }
-  if (d.cdel) { const [row, name, ...at] = d.cdel.split('|'); if (confirm('確定刪除這筆紀錄？')) careApi({ action: 'care_del', row: +row, name, at: at.join('|') }, '已刪除'); return; }
+  if (d.copen) { const st = pages.encourage.st; st.open = st.open === d.copen ? '' : d.copen; st.rem = null; return rerender(); }
+  if (d.cdel) { const [row, name, at, rid] = d.cdel.split('|'), c = (auth.cares || []).find(x => x.row === +row); if (confirm('確定刪除這筆紀錄？' + (c && c.rem === 'open' ? '它上面 ' + mdS(c.next) + ' 的聯絡約定也會一起不見。' : ''))) careApi({ action: 'care_del', row: +row, name, at, rid }, '已刪除'); return; }
   if (d.care) { const c = store.get('cared', {}); c[d.care] ? delete c[d.care] : c[d.care] = 1; store.set('cared', c); return rerender(); }
   if (d.dkd) { pages.files.st.kd = d.dkd; return rerender(); }
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
@@ -1178,8 +1385,14 @@ app.addEventListener('click', e => {
   if (t.id === 'dutyCancel') { pages.sokaban.st.edit = null; return rerender(); }
   if (t.id === 'dutyDel') { if (confirm('確定刪除這一場？')) saveDuty(pages.sokaban.st.edit, null, true); return; }
   if (d.evdone) { pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
+  if (d.ev && d.ev.startsWith('L|')) { const [, dd, ...n] = d.ev.split('|'); t.disabled = true; return newEv(dd, n.join('|'), '').then(() => { t.disabled = false; }); }
   if (d.ev) { pages.attend.st.ev = d.ev; pages.attend.st.open = {}; pages.attend.st.q = ''; render(); return scrollTo(0, 0); }
-  if (d.allg !== undefined) { const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; const rs = recs().filter(r => r.d === ev.ds && evN(r.ev) === evN(ev.t)); const all = g.ps.every(p => rs.some(r => sameP(r, p.name, g.a.name))); s.open[g.a.name] = 1; return setAtt(ev, g.ps.map(p => ({ name: p.name, area: g.a.name, on: !all }))); }
+  if (d.allg !== undefined) {
+    const s = pages.attend.st, g = s.list[+d.allg], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev || ev.q) return;
+    const came = new Set(recsAt(ev.id).filter(r => !r.x).map(recP)), all = g.ps.every(p => came.has(pk(p))), hit = g.ps.filter(p => all || !came.has(pk(p)));
+    if (!confirm(`${mdS(ev.ds)} ${[ev.s, ev.t].filter(Boolean).join(' ')}\n${aName(g.a.name)}：${all ? `取消全部 ${hit.length} 位的出席` : `把還沒勾的 ${hit.length} 位全部標成有到`}？`)) return;
+    s.open[g.a.name] = 1; return setAtt(ev, hit.map(p => ({ p, on: !all })));
+  }
   if (d.sm !== undefined) { pages.attsum.st.m = +d.sm; return rerender(); }
   if (d.sv) { pages.attsum.st.v = d.sv; return rerender(); }
   if (t.id === 'csvDl') { const rows = pages.attsum.st.csv || []; const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = '出席紀錄.csv'; a.click(); return; }
@@ -1188,7 +1401,7 @@ app.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'rolePick') { role = roles.find(r => r.id === t.value) || roles[0]; store.set('role', role.id); ['meetings', 'attend', 'attsum'].forEach(k => delete pages[k].st); toast('現在用「' + role.label + '」的身分看'); return rerender(); }
   if (t.id === 'upFile') return showPicked();
-  if (t.dataset.tk) { const s = pages.attend.st, [gi, pi] = t.dataset.tk.split('.').map(Number), g = s.list[gi], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev) return; s.open[g.a.name] = 1; return setAtt(ev, [{ name: g.ps[pi].name, area: g.a.name, on: t.checked }]); }
+  if (t.dataset.tk) { const s = pages.attend.st, [gi, pi] = t.dataset.tk.split('.').map(Number), g = s.list[gi], ev = attEvents().find(e => e.key === s.ev); if (!g || !ev || ev.q) return; s.open[g.a.name] = 1; return setAtt(ev, [{ p: g.ps[pi], on: t.checked }]); }
 });
 // 有填到一半的表單時，背景更新出席紀錄不重畫畫面
 let dirtyForm = null;
@@ -1237,68 +1450,181 @@ if (!LIVE && store.get('recs', null) === null) {
   store.set('recs', seed);
 }
 /* 打勾立刻記錄：先改畫面，再送到試算表（伺服器還沒更新時記在這台手機） */
-const attQ = { items: [], ev: null, h: 0 };
+/* ---------- 點名儲存 ----------
+ * 每一場活動有自己的待存清單（attQ：場次ID → 這一場還沒存好的勾），送出和重試都只送那一場的。
+ * 同一場一次只送一批，上一批有結果才送下一批；同一個人只留最後一次按的。
+ * 收到後台確認才從清單拿掉。還沒存好的會記在這台手機（只記代碼，不記姓名），用同一個帳號登入才會接著存。 */
+const CID = (() => { let c = store.get('cid', ''); if (!c) { c = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); store.set('cid', c); } return c; })();
+const ATT_WAIT = [2, 5, 10, 20, 40, 60]; // 失敗後隔幾秒再試；都不行就停下來，請人按重試
+const attWho = () => auth.me ? auth.me.email : '';
+let attSeq = 0, leaving = false;
+const nextSeq = () => (attSeq = Math.max(attSeq + 1, Date.now()));
+const attOps = () => [...attQ.values()].flatMap(q => [...q.ops.values()].map(o => Object.assign({ q }, o)));
+const attPend = () => { let n = 0; attQ.forEach(q => { n += q.ops.size; }); return n; };
+const attKnown = new Set();
+function savePend() {
+  if (!v2()) return;
+  const all = store.get('pend', {}), me = attWho(), keep = (all[me] || []).filter(x => !attKnown.has(x.ev.id + '|' + x.id));
+  attOps().forEach(o => { attKnown.add(o.q.ev.id + '|' + o.p.id); keep.push({ ev: o.q.ev, id: o.p.id, on: o.on ? 1 : 0, seq: o.seq }); });
+  if (keep.length) all[me] = keep; else delete all[me];
+  store.set('pend', all);
+}
+// 登入後：把這個帳號上次沒存好的接回來。隔太久的不自動送，免得蓋掉別人後來改的
+function restorePend() {
+  if ([...attQ.values()].some(q => q.who !== attWho())) { attQ.clear(); attKnown.clear(); recVer++; }
+  if (!v2()) return;
+  const ppl = new Map(myPeople().map(p => [p.id, p]));
+  (store.get('pend', {})[attWho()] || []).forEach(x => {
+    const p = ppl.get(x.id), q = attOpen(x.ev); if (q.ops.has(x.id)) return;
+    attKnown.add(x.ev.id + '|' + x.id);
+    const old = Date.now() - x.seq > 2 * 3600e3;
+    q.ops.set(x.id, { p: { id: x.id, name: p ? p.name : '（已不在你的範圍）', area: p ? p.ar0 ?? p.area : '' }, on: !!x.on, seq: x.seq, st: !p || old ? 'fail' : 'wait', err: !p ? '這位夥伴已不在你的範圍' : old ? '上次沒存到，請確認後再按重試' : '' });
+    attLater(q, 300);
+  });
+  recVer++; attShow();
+}
+function attOpen(ev) {
+  let q = attQ.get(ev.id);
+  if (!q) attQ.set(ev.id, q = { ev: { id: ev.id, ds: ev.ds, t: ev.t, s: ev.s || '', p: ev.p || '' }, who: attWho(), ops: new Map(), busy: 0, tries: 0, h: 0 });
+  return q;
+}
+const attLater = (q, ms) => { clearTimeout(q.h); q.h = setTimeout(() => attSend(q), ms); };
 function setAtt(ev, items) {
-  const apply = list => { items.forEach(it => { const i = list.findIndex(r => r.d === ev.ds && evN(r.ev) === evN(ev.t) && sameP(r, it.name, it.area)); if (it.on && i < 0) { list.push({ d: ev.ds, ev: ev.t, name: it.name, area: it.area }); it.did = 'add'; } if (!it.on && i >= 0) { it.did = 'del'; it.rec = list.splice(i, 1)[0]; } }); return list; };
-  if (fromServer()) {
-    apply(auth.recs);
-    if (attQ.ev && attQ.ev.key !== ev.key) flushAtt();
-    attQ.ev = ev; attQ.items.push(...items); clearTimeout(attQ.h); attQ.h = setTimeout(flushAtt, 500);
-  } else store.set('recs', apply(store.get('recs', [])));
-  rerender();
+  if (!fromServer()) {
+    const l = store.get('recs', []);
+    items.forEach(({ p, on }) => { const i = l.findIndex(r => recE(r) === ev.id && recP(r) === pk(p)); if (on && i < 0) l.push({ d: ev.ds, ev: ev.t, name: p.name, area: p.ar0 ?? p.area }); if (!on && i >= 0) l.splice(i, 1); });
+    store.set('recs', l); recVer++; return rerender();
+  }
+  const q = attOpen(ev);
+  items.forEach(({ p, on }) => q.ops.set(pk(p), { p: { id: p.id || '', name: p.name, area: p.ar0 ?? p.area }, on: !!on, seq: nextSeq(), st: 'wait', err: '' }));
+  recVer++; savePend();
+  if (!q.busy && !q.tries) attLater(q, 500); // 正在送或正在等重試：排在後面一起送
+  rerender(); attShow();
+}
+async function attSend(q) {
+  clearTimeout(q.h); q.h = 0;
+  if (q.busy || q.who !== attWho() || !auth.tok || !fromServer()) return;
+  const batch = [...q.ops].filter(([, o]) => o.st === 'wait').slice(0, 300).map(([k, o]) => ({ k, p: o.p, on: o.on, seq: o.seq }));
+  if (!batch.length) return attShow();
+  q.busy = 1; attShow();
+  let j = null;
+  try { j = await api({ action: 'checkin', eid: q.ev.id, d: q.ev.ds, ev: q.ev.t, cid: CID, items: batch.map(b => ({ pid: b.p.id, name: b.p.name, area: b.p.area, on: b.on, seq: b.seq })) }); } catch (e) {}
+  q.busy = 0;
+  if (!live() || q.who !== attWho()) return; // 等回應的時候登出或換了帳號：結果不是給現在這個人的
+  const mine = f => batch.forEach(b => { const o = q.ops.get(b.k); if (o && o.seq === b.seq) f(b, o); }); // 送出後又按過的不動
+  if (j && j.ok && Array.isArray(j.recs)) {
+    q.tries = 0;
+    const bad = new Set(j.skippedIds || []), badN = j.skippedIds ? null : new Set(j.skippedNames || []), done = [];
+    mine((b, o) => { if (bad.has(b.p.id) && b.p.id || badN && badN.has(b.p.name)) { o.st = 'fail'; o.err = '名單上找不到他，或不在你的範圍'; } else { q.ops.delete(b.k); } });
+    batch.forEach(b => { if (!(bad.has(b.p.id) && b.p.id || badN && badN.has(b.p.name))) done.push(b); });
+    takeRecs(j.recs, j.at);
+    // 確認存好的一定要在畫面上（這份回應可能比別場的回應舊，沒被採用）
+    const has = new Set(auth.recs.map(r => recE(r) + '\u0001' + recP(r)));
+    done.forEach(b => { const k = q.ev.id + '\u0001' + b.k; if (b.on && !has.has(k)) auth.recs.push({ d: q.ev.ds, ev: q.ev.t, s: q.ev.s, p: q.ev.p, eid: q.ev.id, pid: b.p.id, name: b.p.name, area: b.p.area }); if (!b.on && has.has(k)) auth.recs = auth.recs.filter(r => recE(r) + '\u0001' + recP(r) !== k); });
+    saveLive({ recs: auth.recs });
+  } else {
+    const e = j ? String(j.error || '') : 'network';
+    const relogin = /bad_token|expired|no_token|not_allowed/.test(e), stop = relogin || /bad_event|no_permission|bad_scope|same_name|同名/.test(e);
+    if (stop || q.tries >= ATT_WAIT.length) mine((b, o) => { o.st = 'fail'; o.err = relogin ? '登入過期了：請登出再登入，會接著存' : e === 'network' ? '網路連不上' : e === 'busy' ? '伺服器太忙' : errTxt(e).replace(/^沒存到（(.*)）$/, '$1'); });
+    else q.tries++;
+    if (stop) q.tries = 0;
+  }
+  recVer++; savePend();
+  if (!q.ops.size) { if (attQ.get(q.ev.id) === q) attQ.delete(q.ev.id); }
+  else if ([...q.ops.values()].some(o => o.st === 'wait')) attLater(q, q.tries ? ATT_WAIT[q.tries - 1] * 1000 : 0);
+  quietRender(); attShow();
+  // 全部存完：跟試算表再對一次
+  if (!attPend()) { clearTimeout(attSend.h); attSend.h = setTimeout(() => refreshRecs(true), 1200); }
+}
+function attRetry() { attQ.forEach(q => { q.tries = 0; q.ops.forEach(o => { if (o.st === 'fail') { o.st = 'wait'; o.err = ''; } }); if (!q.busy) attSend(q); }); attShow(); }
+addEventListener('online', () => attQ.forEach(q => { q.tries = 0; q.ops.forEach(o => { if (o.err === '網路連不上') { o.st = 'wait'; o.err = ''; } }); if (!q.busy) attSend(q); }));
+addEventListener('beforeunload', e => { if (!leaving && attPend()) { e.preventDefault(); e.returnValue = ''; } });
+/* 儲存狀態：點名頁放在活動名稱下面；其他頁有沒存好的才出現在底部 */
+function attState() {
+  const ops = attOps(), bad = ops.filter(o => o.st === 'fail').length, n = ops.length, slow = [...attQ.values()].some(q => q.tries);
+  return bad ? ['r', '🔴', `${bad} 筆儲存失敗，點此重試`, n > bad ? `另有 ${n - bad} 筆還在存` : ''] : n && slow ? ['o', '🟠', '網路不穩，等待重新同步', `還有 ${n} 筆沒存好`] : n ? ['y', '🟡', `正在儲存 ${n} 筆`, ''] : ['g', '🟢', '全部已儲存', ''];
+}
+function attShow() {
+  const inl = document.getElementById('attInline'), n = attPend(), [c, ic, t, sub] = attState();
+  const html = `<button type="button" class="attst-m" data-attgo="${c === 'g' ? '' : c === 'y' ? 'list' : 'retry'}"${c === 'g' ? ' disabled' : ''}><span aria-hidden="true">${ic}</span><span><b>${esc(t)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>${n ? '<button type="button" class="attst-l" data-attgo="list">看是誰</button>' : ''}`;
+  const paint = el => { el.className = 'attst ' + c + (el.id === 'attFloat' ? ' float' : ''); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } };
+  if (inl) paint(inl);
+  let fl = document.getElementById('attFloat');
+  if (inl || !n) { if (fl) fl.remove(); } else { if (!fl) { fl = document.createElement('div'); fl.id = 'attFloat'; fl.setAttribute('role', 'status'); document.body.appendChild(fl); } paint(fl); }
+  const dlg = document.getElementById('attDlg'); if (dlg) dlg.outerHTML = attDlgHtml();
+}
+const attDlgHtml = () => `<div class="dvb" id="attDlg" style="display:block;background:#fff;padding:14px">${attPend() ? [...attQ.values()].filter(q => q.ops.size).map(q => `<div style="margin-bottom:14px"><b>${esc(mdS(q.ev.ds))} ${esc([q.ev.s, q.ev.t].filter(Boolean).join(' '))}</b>${[...q.ops.values()].map(o => `<div class="attrow"><span>${esc(o.p.name)}<small>${esc(o.p.area ? aName(strip(o.p.area)) : '')}</small></span><span>${o.on ? '有到' : '取消'}</span><small style="color:${o.st === 'fail' ? 'var(--r)' : 'var(--mute)'}">${esc(o.st === 'fail' ? o.err : q.tries ? '等待重試' : '儲存中')}</small></div>`).join('')}</div>`).join('') + `<div style="display:grid;grid-template-columns:2fr 1fr;gap:8px"><button class="btn" data-attgo="retry">重新儲存</button><button class="btn ghost" data-attgo="drop">放棄這些</button></div><p class="note" style="margin:10px 0 0">放棄的話，畫面會回到試算表上的樣子。</p>` : '<p style="margin:0;font-weight:700">🟢 全部已儲存</p>'}</div>`;
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-attgo]'); if (!b || !b.dataset.attgo) return;
+  const go = b.dataset.attgo;
+  if (go === 'retry') return attRetry();
+  if (go === 'drop') { if (!confirm(`放棄 ${attPend()} 筆還沒存好的點名？畫面會回到試算表上的樣子。`)) return; attQ.forEach(q => clearTimeout(q.h)); const busy = [...attQ.values()].some(q => q.busy); attQ.clear(); recVer++; savePend(); attShow(); rerender(); return void setTimeout(() => refreshRecs(true), busy ? 3000 : 0); }
+  const old = document.getElementById('docView'); if (old) old.remove();
+  const v = document.createElement('div'); v.id = 'docView'; v.className = 'docview';
+  v.innerHTML = `<div class="dvbox" style="max-width:520px;height:auto"><div class="dvh"><b>還沒存好的點名</b><button class="chip" id="dvClose" style="font-size:14px">關閉</button></div>${attDlgHtml()}</div>`;
+  document.body.appendChild(v);
+});
+
+/* ---------- 跟試算表同步 ---------- */
+let recsAtMs = 0;
+const quietRender = () => { if (!(dirtyForm && dirtyForm.isConnected) && !document.getElementById('docView')) rerender(); };
+// at 是後台讀出這份資料的時間：比手上這份舊的不要用
+function takeRecs(list, at) {
+  if (at && auth.recsAt && at < auth.recsAt) return false;
+  if (at) auth.recsAt = at;
+  const same = JSON.stringify(list) === JSON.stringify(auth.recs);
+  if (!same) { auth.recs = list; recVer++; }
+  saveLive({ recs: list, at: auth.recsAt });
+  return !same;
 }
 /* 別人打的勾：切換頁面時（最多每 30 秒一次）向試算表拿最新的出席紀錄 */
-let recsAt = 0;
-const quietRender = () => { if (!(dirtyForm && dirtyForm.isConnected)) rerender(); };
 async function refreshRecs(force) {
-  if (!fromServer() || !auth.tok || attQ.items.length || attQ.busy || (!force && Date.now() - recsAt < 30e3)) return;
-  recsAt = Date.now();
+  if (!fromServer() || !auth.tok || (!force && Date.now() - recsAtMs < 30e3)) return;
+  recsAtMs = Date.now();
+  const tok = auth.tok, sent = attSeq, pend = attPend();
   try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'recs' }) });
-    const j = await r.json();
-    if (!j.ok || !Array.isArray(j.recs) || attQ.items.length || attQ.busy) return;
-    if (j.me && auth.me && j.me.name && j.me.name !== auth.me.name) {
-      auth.me.name = role.name = j.me.name;
-      try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.me.name = j.me.name; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
-      if (JSON.stringify(j.recs) === JSON.stringify(auth.recs)) return quietRender();
-    }
-    if (JSON.stringify(j.recs) === JSON.stringify(auth.recs)) return;
-    auth.recs = j.recs;
-    try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.recs = j.recs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
-    quietRender();
+    const j = await api({ action: 'recs' });
+    if (!j.ok || !Array.isArray(j.recs) || auth.tok !== tok) return;
+    if (!j.at && (pend || attPend() || attSeq !== sent)) return; // 舊後台沒有時間可以比，有在點名就不換
+    let ch = takeRecs(j.recs, j.at);
+    if (j.me && auth.me && j.me.name && j.me.name !== auth.me.name) { auth.me.name = role.name = j.me.name; saveLive({ me: auth.me }); ch = true; }
+    if (ch) quietRender();
   } catch (e) {}
 }
-addEventListener('hashchange', () => refreshRecs());
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshRecs(); });
-async function flushAtt(retry) {
-  clearTimeout(attQ.h);
-  const ev = attQ.ev, items = attQ.items.splice(0);
-  if (!ev || !items.length) return;
-  attQ.busy = (attQ.busy || 0) + 1;
-  const keep = () => { if (!retry) { attQ.items.unshift(...items); attQ.ev = attQ.ev || ev; attQ.h = setTimeout(() => flushAtt(1), 3000); return true; } return false; };
-  try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'checkin', d: ev.ds, ev: ev.t, items: items.map(({ name, area, on }) => ({ name, area, on })) }) });
-    const j = await r.json();
-    if (!j.ok) { if (j.error === 'busy' && keep()) return; attNote(/token|expired/.test(j.error) ? '登入過期了，剛才的點名沒存到，畫面已還原。請登出再登入，再點一次。' : '剛才的點名沒存到（' + j.error + '），畫面已還原，請再點一次。'); undoAtt(ev, items); return; }
-    if (!Array.isArray(j.recs)) { auth.recs = null; store.set('recs', (store.get('recs', [])).concat(items.filter(i => i.on).map(i => ({ d: ev.ds, ev: ev.t, name: i.name, area: i.area })))); toast('名單伺服器還沒更新，先記在這台手機'); return rerender(); }
-    if (!attQ.items.length) auth.recs = j.recs;
-    try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.recs = auth.recs; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
-    if (j.skipped) attNote(`有 ${j.skipped} 位沒存到：${(j.skippedNames || []).slice(0, 8).join('、')}${j.skipped > 8 ? '…' : ''}。名單上找不到他們，或不在你的範圍。其他人已存好。`);
-    else toast('已存好・' + ev.t);
-    rerender();
-  } catch (e) { if (!keep()) { attNote('網路不穩，剛才的點名沒存到，畫面已還原，請再點一次。'); undoAtt(ev, items); } }
-  finally { attQ.busy--; }
+/* 日曆、座談會、執勤、擔當、關懷紀錄一起換成最新：按「更新」，或切回網站時資料超過 SYNC_MIN 分鐘 */
+const SYNC_MIN = 5;
+const syncSt = { at: 0, busy: 0, err: '' };
+const clock = ms => { const d = new Date(ms), p = n => String(n).padStart(2, '0'); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+async function syncAll(force, say) {
+  if (!live() || !auth.tok || syncSt.busy || (!force && Date.now() - syncSt.at < SYNC_MIN * 60e3)) return;
+  syncSt.busy = 1; syncBar();
+  const tok = auth.tok; let j = null, ch = false;
+  try { j = await api(v2() ? { action: 'sync', force: !!force } : { action: 'after' }, 60e3); } catch (e) {}
+  syncSt.busy = 0;
+  if (!live() || auth.tok !== tok) return;
+  if (j && j.ok) {
+    syncSt.at = Date.now(); syncSt.err = '';
+    const patch = {}, upd = (k, f, ok) => { if (!j[k] || !ok) return; if (JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; ch = true; } patch[k] = j[k]; };
+    upd('cal', 'cal', !(j.cal && j.cal.error && calReady())); if (j.cal && j.cal.error) syncSt.err = j.cal.error;
+    upd('meetings', 'meet', !(j.meetings && j.meetings.error)); upd('duty', 'duty', !(j.duty && j.duty.error)); upd('evroles', 'evroles', !(j.evroles && j.evroles.error));
+    upd('evx', 'evx', true); upd('cares', 'cares', Array.isArray(j.cares));
+    if (patch.meetings) applyMeetings(auth.meet);
+    saveLive(patch);
+    if (Array.isArray(j.recs)) { recsAtMs = Date.now(); if (takeRecs(j.recs, j.at)) ch = true; } else refreshRecs(true);
+    if (say) toast(syncSt.err || (auth.cal && auth.cal.stale) ? '日曆讀不到，先顯示舊資料' : '已更新到最新');
+  } else { syncSt.err = j ? errTxt(j.error || '') : '網路連不上'; if (say) toast('更新失敗，先顯示舊資料'); }
+  if (ch) quietRender(); else syncBar();
 }
-// 沒存到：從最後一個動作倒著還原成按之前的樣子（勾的拿掉、取消的補回來），並留一條不會自己消失的提示
-function undoAtt(ev, items) {
-  if (!Array.isArray(auth.recs)) return;
-  [...items].reverse().forEach(it => {
-    const i = auth.recs.findIndex(r => r.d === ev.ds && evN(r.ev) === evN(ev.t) && sameP(r, it.name, it.area));
-    if (it.did === 'add' && i >= 0) auth.recs.splice(i, 1);
-    if (it.did === 'del' && i < 0) auth.recs.push(it.rec);
-  });
-  rerender();
-}
+// 「最後同步時間＋更新」這一條；失敗時講清楚現在看到的是哪個時間的資料
+const syncTxt = () => {
+  const c = auth.cal || {}, t = c.ts ? clock(c.ts) : c.at || '';
+  const bad = c.stale || syncSt.err || (c.error ? c.error : '');
+  return `<span${bad ? ' style="color:var(--r);font-weight:700"' : ''}>${syncSt.busy ? '更新中…' : bad ? `更新失敗，${t ? '目前顯示的是 ' + esc(t) + ' 的舊資料' : '目前沒有日曆資料'}` : t ? '最後同步 ' + esc(t) : ''}</span><button type="button" class="chip" data-sync="1"${syncSt.busy ? ' disabled' : ''} style="font-size:13px;min-height:36px;padding:0 12px">更新</button>`;
+};
+const syncRow = () => live() ? `<div class="syncbar">${syncTxt()}</div>` : '';
+function syncBar() { document.querySelectorAll('.syncbar').forEach(el => { el.innerHTML = syncTxt(); }); }
+addEventListener('hashchange', () => { if (/^#(attend|attsum|roster|trend|students|report)/.test(location.hash)) refreshRecs(); syncAll(); });
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refreshRecs(); syncAll(); attQ.forEach(q => { if (!q.busy && q.tries) attLater(q, 0); }); } });
 function attNote(msg) { let el = document.getElementById('attNote'); if (!el) { el = document.createElement('div'); el.id = 'attNote'; el.className = 'attnote'; el.setAttribute('role', 'alert'); document.body.appendChild(el); } el.innerHTML = `<span>${esc(msg)}</span><button type="button" aria-label="關閉">知道了</button>`; el.querySelector('button').onclick = () => el.remove(); }
 async function saveRole(k, fd) {
   try {
@@ -1311,13 +1637,12 @@ async function saveRole(k, fd) {
     toast('已存好・' + k.grp + '組'); rerender();
   } catch (e) { toast('網路不穩，沒存到，請再試一次'); }
 }
-async function saveEvRole(d, ev, fields) {
+async function saveEvRole(e, fields) {
   try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'ev_role', d, ev, fields }) });
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'ev_role', eid: v2() ? e.id : undefined, d: e.ds, ev: e.t, fields }) });
     const j = await r.json();
     if (!j.ok) return toast(j.error === 'no_permission' ? '只有區級，或這個本部的幹部可以填' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）');
-    if (j.evroles) auth.evroles = j.evroles;
-    try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.evroles = auth.evroles; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {}
+    if (j.evroles) { auth.evroles = j.evroles; saveLive({ evroles: j.evroles }); }
     pages.calendar.st.open = ''; toast('已存好'); rerender();
   } catch (e) { toast('網路有問題，沒存到'); }
 }
@@ -1682,19 +2007,33 @@ async function careApi(body, okMsg, onOk) {
   try {
     const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)) });
     const j = await r.json();
-    if (Array.isArray(j.cares)) { auth.cares = j.cares; try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { c.data.cares = j.cares; sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} }
-    if (!j.ok) { toast(j.error === 'no_permission' ? '你的範圍沒有這個人，或這筆不是你寫的' : j.error === 'changed' ? '紀錄剛被更新，已重新整理' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）'); return rerender(); }
+    if (Array.isArray(j.cares)) { auth.cares = j.cares; saveLive({ cares: j.cares }); }
+    if (!j.ok) { toast(j.error === 'no_permission' ? '你的範圍沒有這個人，或這筆不是你的' : j.error === 'changed' ? '紀錄剛被更新，已重新整理' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）'); return rerender(); }
     if (onOk) onOk(); toast(okMsg); rerender();
   } catch (e) { toast('網路有問題，沒存到'); }
 }
 async function saveDuty(was, fields, del) {
   try {
-    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'duty_save', row: was && was.row || 0, was: was && was.row ? { d: was.d, ev: was.ev } : null, fields, del: !!del }) });
+    const r = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: auth.tok, action: 'duty_save', row: was && was.row || 0, was: was && was.row ? { d: was.d, ev: was.ev, rev: was.rev } : null, fields, del: !!del }) });
     const j = await r.json();
-    if (j.duty) auth.duty = j.duty;
-    if (!j.ok) { toast(j.error === 'changed' ? '這一場剛被別人改過，已經更新成最新的，請再改一次' : j.error === 'no_permission' ? '只有區級或這場的負責人可以修改' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）'); pages.sokaban.st.edit = null; return rerender(); }
+    if (j.duty && !j.duty.error) { auth.duty = j.duty; saveLive({ duty: j.duty }); } // 暫存也要換，重新整理才不會跳回舊的
+    if (!j.ok) { toast(j.error === 'changed' ? '這一場剛被別人改過，沒有蓋掉他的。已換成最新的，請再改一次' : j.error === 'no_permission' ? '只有區級或這場的負責人可以修改' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次' : '沒存到（' + j.error + '）'); pages.sokaban.st.edit = null; return rerender(); }
     pages.sokaban.st.edit = null; toast(del ? '已刪除' : '已存進試算表'); rerender();
   } catch (e) { toast('網路不穩，沒存到，請再試一次'); }
+}
+// 自己建一場活動：後台給它一個場次ID，範圍內的幹部都看得到同一場。日曆上已經有同名（時間也沒衝突）的就直接用那一場
+async function newEv(d, t, s) {
+  const open = id => { pages.attend.st.ev = id; pages.attend.st.open = {}; pages.attend.st.q = ''; render(); scrollTo(0, 0); };
+  const same = attEvents().filter(e => e.ds === d && evN(e.t) === evN(t) && !e.q && !String(e.id).startsWith('L|') && (!s || e.s === s));
+  if (same.length === 1) return open(same[0].key);
+  if (same.length > 1) return toast('這一天已經有兩場同名的，請在列表選有寫時間的那一場');
+  const l = store.get('myEvs', []);
+  if (!v2()) { if (!l.some(x => x.d === d && x.ev === t)) l.push({ d, ev: t }); store.set('myEvs', l); return open(d + '|' + evN(t)); }
+  try {
+    const j = await api({ action: 'ev_add', d, ev: t, s });
+    if (!j.ok) return toast(errTxt(j.error));
+    auth.evx = j.evx; saveLive({ evx: j.evx }); store.set('myEvs', l.filter(x => !(x.d === d && evN(x.ev) === evN(t)))); open(j.eid);
+  } catch (e) { toast('網路有問題，沒建成，請再試一次'); }
 }
 app.addEventListener('submit', e => {
   if (e.target.id === 'applyForm') { e.preventDefault(); return sendApply(Object.fromEntries(new FormData(e.target))); }
@@ -1706,15 +2045,32 @@ app.addEventListener('submit', e => {
   }
   if (e.target.classList && e.target.classList.contains('evRoleForm')) {
     e.preventDefault();
-    const [d, ...rest] = e.target.dataset.key.split('|');
-    return saveEvRole(d, rest.join('|'), Object.fromEntries(new FormData(e.target)));
+    const ev = calEvs().find(x => x.id === e.target.dataset.key); if (!ev) return toast('這場活動剛改過，請重新打開');
+    // 只送有改的格子：兩個人同時填不同格，不會互相蓋掉
+    const f = {}; [...e.target.querySelectorAll('input[name]')].forEach(i => { if (i.value !== i.defaultValue) f[i.name] = i.value; });
+    if (!Object.keys(f).length) { pages.calendar.st.open = ''; return rerender(); }
+    return saveEvRole(ev, f);
+  }
+  if (e.target.classList && e.target.classList.contains('remForm')) {
+    e.preventDefault();
+    const f = e.target, fd = Object.fromEntries(new FormData(f)), c = remOf(f.dataset.k), st = pages.encourage.st; dirtyForm = null;
+    if (!c) { st.rem = null; toast('這個約定已經有人處理了'); return rerender(); }
+    return careApi({ action: 'care_rem', act: f.dataset.act, rid: f.dataset.k, name: c.name, pid: c.pid, next: fd.next, to: fd.to }, f.dataset.act === 'move' ? '已改到 ' + mdS(fd.next) : '已交接', () => { st.rem = null; });
+  }
+  if (e.target.classList && e.target.classList.contains('ckForm')) {
+    e.preventDefault();
+    const x = pages.check.st.d.items[+e.target.dataset.i], fd = Object.fromEntries(new FormData(e.target));
+    if (!fd.pid && !fd.eid) return toast('請先選一個');
+    dirtyForm = null; e.target.querySelector('button').disabled = true;
+    return checkApi({ action: 'check_fix', tab: x.tab, row: x.row, d: x.d, name: x.name, pid: fd.pid, eid: fd.eid });
   }
   if (e.target.classList && e.target.classList.contains('careForm')) {
     e.preventDefault();
     const f = e.target, fd = Object.fromEntries(new FormData(f));
     if (!fd.text.trim() && !confirm('沒寫內容，只記下有' + fd.kind + '？')) return;
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true; keepDraft(f);
-    return careApi({ action: 'care_add', name: f.dataset.name, area: f.dataset.area, kind: fd.kind, d: fd.d, text: fd.text, next: fd.next || '', g1: (fd.g1 || '').trim(), g2: (fd.g2 || '').trim() }, fd.next ? '紀錄已存好，' + mdS(fd.next) + ' 會提醒你' : '紀錄已存好', () => { setDraft(draftKey(f.dataset.name, f.dataset.area)); pages.encourage.st.open = ''; }).then(() => { btn.disabled = false; });
+    const done = [...f.querySelectorAll('input[name=done]:checked')].map(x => x.value);
+    return careApi({ action: 'care_add', pid: f.dataset.pid, done, name: f.dataset.name, area: f.dataset.area, kind: fd.kind, d: fd.d, text: fd.text, next: fd.next || '', g1: (fd.g1 || '').trim(), g2: (fd.g2 || '').trim() }, fd.next ? '紀錄已存好，' + mdS(fd.next) + ' 會提醒你' : '紀錄已存好', () => { setDraft(draftKey(f.dataset.pk)); pages.encourage.st.open = ''; }).then(() => { btn.disabled = false; });
   }
   if (e.target.id === 'dutyForm') {
     e.preventDefault();
@@ -1727,8 +2083,7 @@ app.addEventListener('submit', e => {
     const d = document.getElementById('evD').value, t = document.getElementById('evT').value.trim();
     if (!d || !t) return toast('填上日期和活動名稱');
     if (parseD(d) < addD(today, -MY_EV_DAYS)) return toast('只能補半年內的活動，請檢查日期');
-    const l = store.get('myEvs', []); if (!l.some(x => x.d === d && x.ev === t)) l.push({ d, ev: t }); store.set('myEvs', l);
-    pages.attend.st.ev = d + '|' + t; render(); return scrollTo(0, 0);
+    return newEv(d, t, document.getElementById('evS').value);
   }
   if (e.target.id !== 'upForm') return;
   e.preventDefault();
