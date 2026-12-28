@@ -69,6 +69,20 @@ const auth = { state: 'out', err: '', me: null };
 const strip = s => String(s || '').trim().replace(/(本部|支部|地區)$/, '');
 const isLeader = r => !!r && !/部員|會員/.test(r);
 const live = () => auth.state === 'in';
+/* 名單開關：後台回 roster:true 才顯示名單（試算表「設定」分頁的「名單顯示」填「開」）。
+ * 沒有開的時候，名單、電話、出席、關懷、屋主和地址一收到就丟掉，不放進畫面也不存在手機。
+ * 還沒存好的點名（zq_pend，只有代碼沒有姓名）留著，開回來再接著存。 */
+const OFF_PAGES = ['encourage', 'roster', 'attend', 'attsum', 'students', 'org', 'trend', 'report', 'check', 'approve', 'logins'];
+const listOff = () => LIVE && live() && !auth.roster;
+const noHost = m => { const x = Object.assign({}, m); ['host', 'addr', 'tel', 'guideTel', 'goshoTel'].forEach(k => { delete x[k]; }); return x; };
+function scrub(j) {
+  if (!j || typeof j !== 'object' || ('roster' in j ? j.roster === true : auth.roster)) return j;
+  if (j.people) j.people = [];
+  if (j.recs) j.recs = [];
+  ['cares', 'apps', 'trend', 'check', 'users', 'denied'].forEach(k => { if (j[k]) j[k] = null; });
+  if (j.meetings && Array.isArray(j.meetings.list)) j.meetings.list = j.meetings.list.map(noHost);
+  return j;
+}
 function applyLive(j) {
   const me = j.me, lv = { '全區': 0, '本部': 1, '支部': 2, '地區': 3 }[me.scope] ?? 3;
   areas.forEach(a => { a.people = []; a.head = ''; a.vice = []; });
@@ -90,7 +104,7 @@ function applyLive(j) {
   });
   const base = [() => true, a => strip(a.hq) === strip(me.hq), a => strip(a.br) === strip(me.br), a => strip(a.name) === strip(me.area)][lv];
   role = { id: 'me', lvl: lv, label: me.role || '', name: me.name || me.email, title: lv === 0 ? '台中中區' : lv === 1 ? me.hq : lv === 2 ? strip(me.br) + '支部' : strip(me.area) + '地區', scope: a => !!a.extra || base(a) };
-  auth.state = 'in'; auth.me = me; auth.err = ''; auth.v = j.v || 1; auth.evx = Array.isArray(j.evx) ? j.evx : [];
+  auth.state = 'in'; auth.roster = j.roster === true; auth.me = me; auth.err = ''; auth.v = j.v || 1; auth.evx = Array.isArray(j.evx) ? j.evx : [];
   auth.names = {}; j.people.forEach(p => { auth.names[p.name] = (auth.names[p.name] || 0) + 1; });
   auth.meet = j.meetings; auth.duty = j.duty || null; auth.cal = j.cal || null; auth.evroles = j.evroles || null; auth.cares = Array.isArray(j.cares) ? j.cares : null; auth.docs = Array.isArray(j.docs) ? j.docs : null; auth.hls = Array.isArray(j.hls) ? j.hls : null;
   if (j.settings) applySettings(j.settings);
@@ -101,7 +115,7 @@ function applyLive(j) {
 if (LIVE) {
   areas.forEach(a => { a.people = []; a.groups = 0; });
   role = { id: 'guest', lvl: 0, label: '請先登入', name: '夥伴', title: '台中中區', scope: () => true };
-  try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c && Date.now() - c.at < 50 * 60e3) { applyLive(c.data); auth.tok = c.tok; setTimeout(() => { restorePend(); syncAll(true); }, 0); } } catch (e) {}
+  try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c && Date.now() - c.at < 50 * 60e3) { scrub(c.data); sessionStorage.setItem('zq_live', JSON.stringify(c)); applyLive(c.data); auth.tok = c.tok; setTimeout(() => { restorePend(); syncAll(true); }, 0); } } catch (e) {}
   // 這支手機之前登入過：用記住的登入證直接進來（後台每次都會重查登入名單）
   if (auth.state !== 'in') { let s0 = ''; try { s0 = localStorage.getItem('zq_sess') || ''; } catch (e) {} if (s0) setTimeout(() => signIn(s0, true), 0); }
 }
@@ -119,7 +133,7 @@ function mountBtn() {
 // 後台一時忙或網路斷：不是登入證的問題，不清掉記住的登入，讓人按「再試一次」
 const BAD_SESS = /^(bad_token|expired|no_token|not_allowed)$/;
 const signErr = (j, remembered) => j.error === 'not_allowed' ? (j.email || '這個帳號') + (remembered ? ' 已經不在登入名單上。如果不對，請用下面的按鈕再登入一次。' : ' 還沒加進登入名單。') : j.error === 'bad_scope' ? '登入名單上你的姓名在「名單」裡找不到，或「範圍」沒填好，請找區幹部確認。' : j.error === 'same_name' ? '名單裡有跟你同名的人，系統分不出是哪一位，請找區幹部在登入名單幫你填上本部、支部、地區。' : BAD_SESS.test(j.error) ? '登入過期了，請再按一次登入。' : '名單伺服器現在比較忙，請再試一次。';
-const loginCall = async token => (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, defer: 1 }) })).json();
+const loginCall = async token => { const j = await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, defer: 1 }) })).json(); return scrub(Object.assign({ roster: false }, j)); };
 async function signIn(token, remembered) {
   auth.state = 'loading'; auth.err = ''; auth.applyFor = null; auth.retry = null; auth.slow = 0; rerender();
   const t0 = performance.now();
@@ -148,7 +162,7 @@ async function signIn(token, remembered) {
 // 畫面出來後，請後台補做記錄登入、備份、同步行事曆；座談會表或行事曆有更新就換上
 async function afterLogin(token) {
   try {
-    const j = await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, action: 'after' }) })).json();
+    const j = scrub(await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: token, action: 'after' }) })).json());
     if (!j.ok || !live() || auth.tok !== token) return;
     let same = true;
     const upd = (k, f) => { if (j[k] && !j[k].error && !(k === 'cal' && auth.cal && auth.cal.ts > j[k].ts) && JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; same = false; } };
@@ -190,12 +204,12 @@ const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st ==
 const v2 = () => live() && auth.v >= 2;
 async function api(body, ms) {
   const ac = new AbortController(), h = setTimeout(() => ac.abort(), ms || 45e3);
-  try { return await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)), signal: ac.signal })).json(); }
+  try { return scrub(await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(Object.assign({ idToken: auth.tok }, body)), signal: ac.signal })).json()); }
   finally { clearTimeout(h); }
 }
 // 重新整理網頁會先用這份暫存：後台回了新資料就要一起更新，不然會跳回舊的
 const saveLive = patch => { try { const c = JSON.parse(sessionStorage.getItem('zq_live') || 'null'); if (c) { Object.assign(c.data, patch); sessionStorage.setItem('zq_live', JSON.stringify(c)); } } catch (e) {} };
-const errTxt = e => /token|expired/.test(e) ? '登入過期了，請登出再登入一次' : e === 'busy' ? '現在很多人在用，請再按一次' : e === 'changed' ? '資料剛被更新，已換成最新的，請再看一次' : e === 'no_permission' ? '你沒有這個權限' : '沒存到（' + e + '）';
+const errTxt = e => /token|expired/.test(e) ? '登入過期了，請登出再登入一次' : e === 'busy' ? '現在很多人在用，請再按一次' : e === 'changed' ? '資料剛被更新，已換成最新的，請再看一次' : e === 'roster_off' ? '名單暫停使用中' : e === 'no_permission' ? '你沒有這個權限' : '沒存到（' + e + '）';
 
 /* ---------- 認人、認場次 ---------- */
 const evN = t => String(t || '').replace(/\s+/g, ' ').trim();
@@ -422,11 +436,13 @@ function nextCard() {
   const card = main ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${main.d.getMonth() + 1} 月・週${WK[main.d.getDay()]}</span><span class="num">${main.d.getDate()}</span><span>${(() => { const n = Math.round((main.d - today) / 864e5); return main.st === 'now' ? '進行中' : n <= 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">${lab[main.st]}</span><b style="font-size:17px;line-height:1.35">${esc(main.t)}</b><span style="font-size:13px;color:var(--mute)">${[time(main), esc(main.p)].filter(Boolean).join('・')}</span></div></a>` : '';
   const lines = rest.slice(0, 4).map(e => `<a href="#calendar"><span class="tag ${e.st === 'now' ? 'r' : e.st === 'day' ? 'y' : 'b'}">${e.st === 'now' ? '進行中' : e.st === 'day' ? '今天全天' : td(e) ? '今天' : '下一場 ' + md(e.d)}</span><span>${e.s ? esc(e.s) + ' ' : ''}${esc(e.t)}</span></a>`);
-  if (ended.length) lines.push(`<a href="#attend"><span class="tag g">今日已結束</span><span>${ended.map(e => esc(e.t)).join('、')}</span><b>補點名 →</b></a>`);
+  if (ended.length && !listOff()) lines.push(`<a href="#attend"><span class="tag g">今日已結束</span><span>${ended.map(e => esc(e.t)).join('、')}</span><b>補點名 →</b></a>`);
   const c = auth.cal || {}, bad = live() && (c.stale || c.error || syncSt.err) ? syncRow() : '';
   return card + (lines.length ? `<div class="nextmore">${lines.join('')}</div>` : '') + bad;
 }
 setInterval(() => { if ((location.hash || '#home') !== '#home' || document.visibilityState !== 'visible') return; const k = homeSig(); if (nextCard.k !== undefined && nextCard.k !== k) quietRender(); nextCard.k = k; }, 30e3);
+const fireTile = () => `<div class="duo" style="grid-template-columns:minmax(0,1fr)"><a class="tfire" href="#fire"><span class="tf-cards" aria-hidden="true"><i></i><i></i><i></i></span>
+     <span class="tk">DAILY SPARK<b>今日指導</b></span><b>翻開今天的<br>火種</b><span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span><span class="go">抽一張給自己 →</span></a></div>`;
 pages.home = () => {
   const ppl = myPeople();
   const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
@@ -440,7 +456,7 @@ pages.home = () => {
   </section>
   ${roleSelect()}
   ${nextCard()}
-  ${(() => { const C = careStats(ppl), next = C.sug.slice(0, 3), n = C.need.length, done = C.cared.length; return `<div class="duo">
+  ${listOff() ? fireTile() : (() => { const C = careStats(ppl), next = C.sug.slice(0, 3), n = C.need.length, done = C.cared.length; return `<div class="duo">
     <div class="tcare"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
      <span class="tk">ENCOURAGE<b>鼓勵對象</b></span>
      <span class="tc-n"><span class="num">${C.pend.length}</span><small>位待關心</small></span>
@@ -458,8 +474,8 @@ pages.home = () => {
   ${a2hs()}
   ${hlCards(4)}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
-    ${tiles.map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
-  </div>${live() ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px"><a class="chip" href="#trend" style="justify-content:center;font-size:14px">出席趨勢</a>${isLeader(auth.me.role) || auth.me.scope === '全區' ? '<a class="chip" href="#report" style="justify-content:center;font-size:14px">開會報告</a>' : ''}<button class="chip" id="tourOpen" style="justify-content:center;font-size:14px">使用教學</button></div>` : ''}</section>
+    ${tiles.filter(x => !listOff() || !OFF_PAGES.includes(x[2])).map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
+  </div>${live() ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px">${listOff() ? '' : '<a class="chip" href="#trend" style="justify-content:center;font-size:14px">出席趨勢</a>'}${!listOff() && (isLeader(auth.me.role) || auth.me.scope === '全區') ? '<a class="chip" href="#report" style="justify-content:center;font-size:14px">開會報告</a>' : ''}<button class="chip" id="tourOpen" style="justify-content:center;font-size:14px">使用教學</button></div>` : ''}</section>
   <section class="sec"><div class="sechead"><h2>座談會週</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>
     <a class="banner" href="#meetings" style="margin:0;width:100%">${meetWeek()}</a></section>
   ${goalBlock(goals)}`;
@@ -531,21 +547,21 @@ pages.meetings = () => {
   const crumb = live() && meetMeta.tabs.length ? meetMeta.tabs.map(t => t.hq).join('、') + '・' + meetMeta.tabs[0].month.replace('.', ' 年 ').replace(/ 0?(\d+)$/, ' $1') + ' 月' : '中清本部・2027 年 1 月';
   const row = m => {
     const mk = m.id || [m.br, m.area, m.grp].join('|'), o = st.open === mk;
-    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(mk)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}｜屋主 ${esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
+    return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(mk)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}${listOff() ? '' : '｜屋主 ' + esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
     ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
       ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}
       ${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
       <div style="margin-top:10px">${lineBtn(meetShare(m))}</div>
-      <p style="margin:10px 0 4px;font-size:14px">屋主 <b>${esc(m.host || '—')}</b></p>
+      <p style="margin:10px 0 4px;font-size:14px">${listOff() ? '屋主、地址和電話暫停顯示' : `屋主 <b>${esc(m.host || '—')}</b>`}</p>
       ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
       ${m.tel ? m.tel.split(/\s+/).filter(Boolean).map(t => `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(t.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(t)}</a></div>`).join('') : ''}</div>` : ''}</div>`;
   };
   return `${head('home', crumb)}
   ${title('ZADANKAI WEEK', '', '座談會', '週', `${range ? range + '，' : ''}共 ${meetings.length} 場`)}
   ${live() && meetMeta.err ? `<p class="note" style="color:var(--r)">讀不到座談會試算表（${esc(meetMeta.err)}），先顯示上次的資料。</p>` : ''}
-  ${my.length ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(aName(strip(my[0].area)))}・${my.length} 組</span>${my.map(m => `<div class="mymeet"><div style="font-size:20px;font-weight:900">${esc(m.grp)}組 <span style="font-size:15px;font-weight:500">${m.date ? md(m.date) + '（' + WK[m.date.getDay()] + '）' : '日期未定'} ${esc(m.time)}</span>${m.youth ? ' <span class="tag y">青年主打</span>' : ''}</div><div style="font-size:14px;margin-top:2px">屋主 ${esc(m.host || '—')}${m.addr ? '・' + esc(m.addr) : ''}</div></div>`).join('')}</div>` : ''}
+  ${my.length ? `<div class="card" style="margin:16px 20px 0;background:var(--b);color:#fff"><span style="font-size:13px;font-weight:700;color:var(--y)">我的地區・${esc(aName(strip(my[0].area)))}・${my.length} 組</span>${my.map(m => `<div class="mymeet"><div style="font-size:20px;font-weight:900">${esc(m.grp)}組 <span style="font-size:15px;font-weight:500">${m.date ? md(m.date) + '（' + WK[m.date.getDay()] + '）' : '日期未定'} ${esc(m.time)}</span>${m.youth ? ' <span class="tag y">青年主打</span>' : ''}</div><div style="font-size:14px;margin-top:2px">${listOff() ? '' : '屋主 ' + esc(m.host || '—')}${m.addr ? '・' + esc(m.addr) : ''}</div></div>`).join('')}</div>` : ''}
   <button class="banner" data-f="青年主打場"><span class="tag y">青年主打</span><span>${wkY ? `本週 ${wkY} 場，一起去衝！` : '本週沒有青年主打場'}<small style="display:block;font-size:12px;font-weight:500">這份座談會表共 ${youth.length} 場</small></span><span style="margin-left:auto;color:var(--y);font-size:14px;white-space:nowrap">只看這些 →</span></button>
-  <div style="padding:14px 20px 0"><input class="search" id="mq" type="search" placeholder="搜尋組別、地區或屋主" value="${esc(st.q)}" aria-label="搜尋座談會"></div>
+  <div style="padding:14px 20px 0"><input class="search" id="mq" type="search" placeholder="${listOff() ? '搜尋組別或地區' : '搜尋組別、地區或屋主'}" value="${esc(st.q)}" aria-label="搜尋座談會"></div>
   <div class="chips" style="padding:12px 20px 0">${['全部', '青年主打場', ...brs].map(c => `<button class="chip ${c === '青年主打場' ? 'hot' : ''} ${st.f === c ? 'on' : ''}" data-f="${esc(c)}">${c === '全部' || c === '青年主打場' ? c : esc(c) + '支部'}</button>`).join('')}</div>
   <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(d.date)}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
   ${noTime.length ? `<section class="sec"><div class="sechead"><h2>日期未定</h2><span class="sample">${noTime.length} 場，還沒排在哪一天</span></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
@@ -1017,7 +1033,7 @@ function staleList() {
 }
 // 只給區男子部長、區男子部企劃長：登入申請、登入狀況、該匯入的提醒
 function adminCard() {
-  if (!live() || !auth.admin) return '';
+  if (!live() || !auth.admin || listOff()) return '';
   const n = (auth.apps || []).length, st = staleList();
   return `<section class="sec"><div class="card" style="border:2px solid var(--ink);display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">管理（只有區男子部長、區企劃長看得到）</b>
    ${st.map(t => `<div style="background:#FFF4D1;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700">⚠ ${esc(t)}</div>`).join('')}
@@ -1115,16 +1131,17 @@ const TOUR = [
   ['放到手機桌面', '把網站加到手機桌面，就能像 App 一樣打開；同一支手機 30 天內不用再登入。', '#home']
 ];
 function showTour(i) {
+  const T = TOUR.filter(x => !listOff() || !OFF_PAGES.includes(x[2].slice(1)));
   const old = document.getElementById('tour'); if (old) old.remove();
-  if (i >= TOUR.length) { store.set('tour1', 1); return; }
-  const [t, d, h] = TOUR[i];
+  if (i >= T.length) { store.set('tour1', 1); return; }
+  const [t, d, h] = T[i];
   const v = document.createElement('div'); v.id = 'tour'; v.className = 'docview';
-  v.innerHTML = `<div class="tourbox" role="dialog" aria-modal="true" aria-labelledby="tourT"><div class="tour-dots">${TOUR.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div><h2 id="tourT">${t}</h2><p>${d}</p>
-    <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><button class="chip" id="tourSkip" style="justify-content:center">略過</button><button class="btn" id="tourNext">${i === TOUR.length - 1 ? '開始使用' : '下一步'}</button></div></div>`;
+  v.innerHTML = `<div class="tourbox" role="dialog" aria-modal="true" aria-labelledby="tourT"><div class="tour-dots">${T.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div><h2 id="tourT">${t}</h2><p>${d}</p>
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><button class="chip" id="tourSkip" style="justify-content:center">略過</button><button class="btn" id="tourNext">${i === T.length - 1 ? '開始使用' : '下一步'}</button></div></div>`;
   document.body.appendChild(v);
   if (location.hash !== h) location.hash = h;
   v.querySelector('#tourNext').onclick = () => showTour(i + 1);
-  v.querySelector('#tourSkip').onclick = () => showTour(TOUR.length);
+  v.querySelector('#tourSkip').onclick = () => showTour(T.length);
 }
 /* ---------- 有新版就更新（手機、加到桌面的也一樣）：切回網站時檢查；正在填東西就不自動重整 ---------- */
 let verBusy = 0;
@@ -1281,15 +1298,18 @@ function guestPage(p) {
     <div class="bt"><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
   </section>
   ${gate()}
-  <div class="duo" style="grid-template-columns:minmax(0,1fr)"><a class="tfire" href="#fire"><span class="tf-cards" aria-hidden="true"><i></i><i></i><i></i></span>
-     <span class="tk">DAILY SPARK<b>今日指導</b></span><b>翻開今天的<br>火種</b><span class="tf-d">${today.getMonth() + 1} 月 ${today.getDate()} 日・三選一</span><span class="go">抽一張給自己 →</span></a></div>
+  ${fireTile()}
   ${inLine ? '' : a2hs()}`;
 }
+const offPage = () => `${head('home', '名單暫停顯示')}
+  <div class="card" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">名單暫時不在網站上顯示</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">夥伴名單、點名、鼓勵和組織圖先停用，資料都還在。行事曆、座談會表、傳達事項和創價班照常可以看。</p><a class="btn" href="#home" style="display:flex;justify-content:center;align-items:center">回首頁</a></div>`;
 function render() {
   const r = (location.hash || '#home').slice(1);
   const p = pages[r] ? r : 'home';
-  app.innerHTML = LIVE && !live() && p !== 'fire' ? guestPage(p) : pages[p]();
-  if (p === 'org' && (!LIVE || live())) orgAfter();
+  const off = listOff() && OFF_PAGES.includes(p);
+  app.innerHTML = LIVE && !live() && p !== 'fire' ? guestPage(p) : off ? offPage() : pages[p]();
+  document.body.classList.toggle('listoff', listOff());
+  if (p === 'org' && !off && (!LIVE || live())) orgAfter();
   mountBtn(); attShow();
   document.body.classList.toggle('guest', LIVE && !live() && p !== 'fire');
   const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
@@ -1472,6 +1492,7 @@ function savePend() {
 // 登入後：把這個帳號上次沒存好的接回來。隔太久的不自動送，免得蓋掉別人後來改的
 function restorePend() {
   if ([...attQ.values()].some(q => q.who !== attWho())) { attQ.clear(); attKnown.clear(); recVer++; }
+  if (listOff()) { savePend(); attQ.forEach(q => clearTimeout(q.h)); attQ.clear(); attKnown.clear(); recVer++; return; }
   if (!v2()) return;
   const ppl = new Map(myPeople().map(p => [p.id, p]));
   (store.get('pend', {})[attWho()] || []).forEach(x => {
@@ -1579,7 +1600,7 @@ function takeRecs(list, at) {
 }
 /* 別人打的勾：切換頁面時（最多每 30 秒一次）向試算表拿最新的出席紀錄 */
 async function refreshRecs(force) {
-  if (!fromServer() || !auth.tok || (!force && Date.now() - recsAtMs < 30e3)) return;
+  if (listOff() || !fromServer() || !auth.tok || (!force && Date.now() - recsAtMs < 30e3)) return;
   recsAtMs = Date.now();
   const tok = auth.tok, sent = attSeq, pend = attPend();
   try {
@@ -1603,6 +1624,7 @@ async function syncAll(force, say) {
   syncSt.busy = 0;
   if (!live() || auth.tok !== tok) return;
   if (j && j.ok) {
+    if ('roster' in j && j.roster !== auth.roster) return signIn(tok, true); // 名單開關變了：整份重拿
     syncSt.at = Date.now(); syncSt.err = '';
     const patch = {}, upd = (k, f, ok) => { if (!j[k] || !ok) return; if (JSON.stringify(j[k]) !== JSON.stringify(auth[f])) { auth[f] = j[k]; ch = true; } patch[k] = j[k]; };
     upd('cal', 'cal', !(j.cal && j.cal.error && calReady())); if (j.cal && j.cal.error) syncSt.err = j.cal.error;
