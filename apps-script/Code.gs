@@ -58,6 +58,9 @@ function handle_(req) {
   const mine = me.listedName ? who_(px, { name: me.listedName, hq: me.hq, br: me.br, area: me.area }).p : null;
   me.pid = mine ? mine.id : '';
 
+  // 名單開關關著：名單、點名、關懷、登入申請都不處理，也不回傳
+  const on = rosterOn_();
+  if (!on && /^(checkin|recs|care_add|care_rem|care_to|care_del|check|check_fix|ids_fill|admin_logins|app_ok|app_no)$/.test(req.action || '')) return { ok: false, error: 'roster_off', roster: false };
   if (req.action === 'checkin') return checkin_(ss, req, me, px, inScope);
   if (req.action === 'recs') { const at = Date.now(); return { ok: true, me: me, at: at, recs: readRecs_(ss, inScope, px) }; }
   if (req.action === 'ev_add') return evAdd_(ss, req, me, inScope);
@@ -67,7 +70,7 @@ function handle_(req) {
   // 關懷紀錄只給幹部（職務不是部員／會員，或區級），而且看不到寫自己的紀錄
   const careLead = me.scope === '全區' || (!!me.role && !/部員|會員/.test(me.role));
   const careScope = c => careLead && inScope(c) && !(me.pid && c.pid ? c.pid === me.pid : me.listedName && c.name === me.listedName);
-  if (req.action === 'sync') return syncAll_(ss, req, me, inScope, px, careLead ? careScope : null);
+  if (req.action === 'sync') return syncAll_(ss, req, me, inScope, px, careLead && on ? careScope : null, on);
   if (req.action === 'plan') { const p = planData_(); return p ? { ok: true, plan: p } : { ok: false, error: 'no_plan' }; }
   if (req.action === 'plan_pdf') return planPdf_();
   if (req.action === 'doc_up') return docUp_(ss, req, me);
@@ -105,7 +108,7 @@ function handle_(req) {
   });
   const recAt = Date.now(), allRecs = recRows_(ss, px);
   const months = monthInfo_(trendMonths, thisM, imp, allRecs, rows);
-  const people = rows.map((r, i) => {
+  const people = !on ? [] : rows.map((r, i) => {
     const p = {
       id: R[i].id,
       name: pick_(r, ['姓名']),
@@ -126,7 +129,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, v: 2, me: me, people: people, month: thisM, at: recAt, recs: wireRecs_(allRecs, inScope), evx: ownEvents_(ss, me, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead ? readCares_(ss, careScope, px, me) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: months.filter(x => x.n).map(x => x.m), info: months }, ms: Date.now() - t0 };
+  return { ok: true, v: 2, roster: on, me: me, people: people, month: thisM, at: recAt, recs: on ? wireRecs_(allRecs, inScope) : [], evx: ownEvents_(ss, me, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead && on ? readCares_(ss, careScope, px, me) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) && on ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: months.filter(x => x.n).map(x => x.m), info: months }, ms: Date.now() - t0 };
 }
 
 /** 登入後在背景補做的事；座談會表、行事曆如果有重新讀，就把新的一起回給網站 */
@@ -482,13 +485,13 @@ function monthInfo_(ms, thisM, imp, recs, rows) {
 }
 
 /* ---------- 不用重新登入就換成最新：切回網站、按「更新」時用 ---------- */
-function syncAll_(ss, req, me, inScope, px, careScope) {
-  const out = { ok: true, me: me, at: Date.now() };
+function syncAll_(ss, req, me, inScope, px, careScope, on) {
+  const out = { ok: true, me: me, at: Date.now(), roster: on };
   // 按了「更新」：20 秒內剛讀過就不再讀
   const ttl = req.force ? 20 : 0;
   out.cal = calSafe_(false, ttl);
   out.meetings = meetingsFor_(me, inScope, false, ttl);
-  out.recs = readRecs_(ss, inScope, px);
+  out.recs = on ? readRecs_(ss, inScope, px) : [];
   out.evx = ownEvents_(ss, me, inScope);
   out.evroles = evRolesSafe_(ss);
   out.duty = dutyList_();
@@ -1250,12 +1253,14 @@ function setting_(key) {
   const row = settingRows_().find(r => String(r[0]).trim() === key);
   return row ? String(row[1]).trim() : '';
 }
+/** 名單開關：「設定」分頁的「名單顯示」填「開」，網站才會顯示名單。沒有這一列、空白或其他字都當成關。改了不用重新部署 */
+const rosterOn_ = () => setting_('名單顯示') === '開';
 // 網站顯示用的設定（年度主題、口號、雲端資料夾連結），在「設定」分頁改，登入後網站就換新
-const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', '']];
+const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', ''], ['名單顯示', '', '關']];
 function siteSettings_() {
   const o = {};
   try {
-    SITE_SETTINGS.forEach(([k, f]) => { const v = setting_(k); if (v) o[f] = f === 'drive' ? (/^https:\/\/(drive|docs)\.google\.com\//.test(v) ? v : '') : v.slice(0, 60); });
+    SITE_SETTINGS.forEach(([k, f]) => { const v = f && setting_(k); if (v) o[f] = f === 'drive' ? (/^https:\/\/(drive|docs)\.google\.com\//.test(v) ? v : '') : v.slice(0, 60); });
     // 「設定」分頁還沒有這幾列就自動補上（第一次），之後直接在 B 欄改
     const keys = settingRows_().map(x => String(x[0]).trim()), miss = SITE_SETTINGS.filter(([k]) => keys.indexOf(k) < 0);
     if (miss.length) { const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('設定'); if (sh) miss.forEach(([k, , d]) => sh.appendRow([k, d])); }
@@ -1282,6 +1287,8 @@ function meetingsFor_(me, inScope, any, ttl) {
     const r = roles[roleKey_(monthOfHq[m.hq], m.hq, m.area, m.grp)] || {};
     return Object.assign({}, m, { mc: m.mc || r.mc || '', relax: m.relax || r.relax || '' });
   });
+  // 名單開關關著：屋主、地址和所有電話不送出去
+  if (!rosterOn_()) list.forEach(m => { ['host', 'addr', 'tel', 'guideTel', 'goshoTel'].forEach(k => { delete m[k]; }); });
   return Object.assign({ tabs: all.tabs, list: list }, all.stale ? { stale: all.stale } : {});
 }
 
