@@ -70,17 +70,20 @@ const strip = s => String(s || '').trim().replace(/(本部|支部|地區)$/, '')
 const isLeader = r => !!r && !/部員|會員/.test(r);
 const live = () => auth.state === 'in';
 /* 名單開關：後台回 roster:true 才顯示名單（試算表「設定」分頁的「名單顯示」填「開」）。
- * 沒有開的時候，名單、電話、出席、關懷、屋主和地址一收到就丟掉，不放進畫面也不存在手機。
+ * 沒有開的時候，名單、電話、出席、關懷，還有座談會、執勤、擔當裡的姓名一收到就丟掉，不放進畫面也不存在手機。
  * 還沒存好的點名（zq_pend，只有代碼沒有姓名）留著，開回來再接著存。 */
 const OFF_PAGES = ['encourage', 'roster', 'attend', 'attsum', 'students', 'org', 'trend', 'report', 'check', 'approve', 'logins'];
 const listOff = () => LIVE && live() && !auth.roster;
-const noHost = m => { const x = Object.assign({}, m); ['host', 'addr', 'tel', 'guideTel', 'goshoTel'].forEach(k => { delete x[k]; }); return x; };
+const noHost = m => { const x = Object.assign({}, m); ['host', 'addr', 'tel', 'guide', 'guideT', 'guideTel', 'gosho', 'goshoT', 'goshoTel', 'mc', 'relax', 'note'].forEach(k => { delete x[k]; }); return x; };
 function scrub(j) {
   if (!j || typeof j !== 'object' || ('roster' in j ? j.roster === true : auth.roster)) return j;
   if (j.people) j.people = [];
   if (j.recs) j.recs = [];
   ['cares', 'apps', 'trend', 'check', 'users', 'denied'].forEach(k => { if (j[k]) j[k] = null; });
   if (j.meetings && Array.isArray(j.meetings.list)) j.meetings.list = j.meetings.list.map(noHost);
+  if (j.duty && Array.isArray(j.duty.list)) j.duty.list = j.duty.list.map(x => { const o = Object.assign({}, x); ['lead', 's1', 's2', 's3', 'note'].forEach(k => { delete o[k]; }); return o; });
+  if (j.evroles) j.evroles = { list: [] };
+  ['docs', 'hls'].forEach(k => { if (Array.isArray(j[k])) j[k].forEach(x => { delete x.by; }); });
   return j;
 }
 function applyLive(j) {
@@ -500,7 +503,7 @@ pages.calendar = () => {
   const roleBlock = e => {
     if (!liveCal) return '';
     const x = dutyFor(e), r = evRoleFor(e) || {}, key = e.id;
-    const canEdit = isAdmin || (auth.me && auth.me.hq && e.hq !== '全區' && strip(auth.me.hq) === strip(e.hq));
+    const canEdit = !listOff() && (isAdmin || auth.me && auth.me.hq && e.hq !== '全區' && strip(auth.me.hq) === strip(e.hq));
     const crew = x ? [x.s1, x.s2, x.s3].filter(Boolean).join('、') : '';
     const sub = [r.sub1, r.sub2].filter(Boolean).join('、');
     const roles = [['場控', r.ctrl], ['司儀', r.emcee], ['音控', r.sound], ['副唱導', sub]].filter(a => a[1]);
@@ -525,7 +528,7 @@ pages.calendar = () => {
   <div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     <a class="btn" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(calId)}">訂閱 Google 日曆</a>
     <a class="btn ghost" href="https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calId)}&ctz=Asia%2FTaipei">看完整行事曆</a></div>
-  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '日曆改了，按「更新」就會換成最新的；切回網站時超過 ' + SYNC_MIN + ' 分鐘也會自動更新。場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。' : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
+  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '日曆改了，按「更新」就會換成最新的；切回網站時超過 ' + SYNC_MIN + ' 分鐘也會自動更新。' + (listOff() ? '擔當和執勤的姓名暫停顯示。' : '場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。') : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
 };
 
 // 分享座談會：不帶屋主姓名、地址、電話
@@ -548,11 +551,11 @@ pages.meetings = () => {
   const row = m => {
     const mk = m.id || [m.br, m.area, m.grp].join('|'), o = st.open === mk;
     return `<div><button class="mt ${m.youth ? 'yt' : ''}" data-open="${esc(mk)}" aria-expanded="${o}"><span class="num">${esc(m.time || '—')}</span><span style="flex:1;min-width:0"><b>${esc(m.grp)}組</b><small>${esc(m.area)}・${esc(m.br)}${m.wdText && /週/.test(m.wdText) ? '・每月' + esc(m.wdText) : ''}${listOff() ? '' : '｜屋主 ' + esc(m.host || '—')}</small></span>${m.youth ? '<span class="tag y">青年主打</span>' : ''}<span aria-hidden="true" style="font-size:20px;font-weight:700">${o ? '−' : '+'}</span></button>
-    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}"><div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
-      ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}
+    ${o ? `<div class="mdet ${m.youth ? '' : 'n'}">${listOff() ? '' : `<div class="kv"><div>指導幹部<b>${esc(m.guide ? m.guide + ' ' + (m.guideT || '') : '待安排')}</b>${m.guideTel ? `<a href="tel:${esc(m.guideTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.guideTel)}</a>` : ''}</div><div>御書講師<b>${esc(m.gosho ? m.gosho + ' ' + (m.goshoT || '') : '待安排')}</b>${m.goshoTel ? `<a href="tel:${esc(m.goshoTel.replace(/[^0-9]/g, ''))}" style="font-size:13px">${esc(m.goshoTel)}</a>` : ''}</div></div><div class="kv" style="margin-top:8px"><div>司儀<b>${esc(m.mc || '待安排')}</b></div><div>輕鬆時間<b>${esc(m.relax || '待安排')}</b></div></div>
+      ${live() ? `<form class="roleForm" data-hq="${esc(m.hq || '')}" data-area="${esc(m.area)}" data-grp="${esc(m.grp)}" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="mc" value="${esc(m.mc || '')}" placeholder="司儀" aria-label="司儀" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><input name="relax" value="${esc(m.relax || '')}" placeholder="輕鬆時間" aria-label="輕鬆時間" style="flex:1;min-width:110px;min-height:40px;border-radius:10px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit"><button class="chip" type="submit" style="font-size:14px">儲存擔當</button></form>` : ''}`}
       ${m.note ? `<p style="margin:10px 0 0;font-size:13px;color:var(--mute)">備註：${esc(m.note)}</p>` : ''}
       <div style="margin-top:10px">${lineBtn(meetShare(m))}</div>
-      <p style="margin:10px 0 4px;font-size:14px">${listOff() ? '屋主、地址和電話暫停顯示' : `屋主 <b>${esc(m.host || '—')}</b>`}</p>
+      <p style="margin:10px 0 4px;font-size:14px">${listOff() ? '姓名、地址和電話暫停顯示' : `屋主 <b>${esc(m.host || '—')}</b>`}</p>
       ${m.addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.addr.split('(')[0])}" style="font-size:14px;font-weight:700">${esc(m.addr)} ↗</a>` : ''}
       ${m.tel ? m.tel.split(/\s+/).filter(Boolean).map(t => `<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><a class="btn" style="flex:1" href="tel:${esc(t.replace(/[^0-9]/g, ''))}">撥打屋主電話 ${esc(t)}</a></div>`).join('') : ''}</div>` : ''}</div>`;
   };
@@ -566,7 +569,7 @@ pages.meetings = () => {
   <div class="days">${days.map(d => `<section class="sec" style="padding-top:20px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:30px;color:${d.i === 0 ? R : d.i === 6 ? Y : B}">${md(d.date)}</span><h2>星期${WK[d.i]}</h2><span class="sample">${d.list.length} 場</span></div><div class="list" style="padding:4px 0">${d.list.map(row).join('')}</div></section>`).join('')}</div>
   ${noTime.length ? `<section class="sec"><div class="sechead"><h2>日期未定</h2><span class="sample">${noTime.length} 場，還沒排在哪一天</span></div><div class="list">${noTime.map(row).join('')}</div></section>` : ''}
   ${rows.length ? '' : '<p class="note">找不到符合的場次。</p>'}
-  <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。指導幹部和御書講師填進試算表後，這裡會自動出現。</p>`;
+  <p class="note">紅底就是座談會試算表裡標紅色的青年主打場。${listOff() ? '' : '指導幹部和御書講師填進試算表後，這裡會自動出現。'}</p>`;
 };
 
 /* 抽火種：每天自動換成官方「每日箴言」，再抽一張從整年 366 則＋主題箴言裡抽 */
@@ -881,7 +884,8 @@ pages.sokaban = () => {
   const mine = me ? list.find(x => [x.lead, ...crew(x)].includes(me)) : null;
   const next = mine || (liveDuty ? null : list[0]);
   const myRole = x => !me ? '' : x.lead === me ? '負責人' : crew(x).includes(me) ? '創價班' : '';
-  const canEdit = x => isAdmin || (me && x.lead === me);
+  const hide = listOff(), canEdit = x => !hide && (isAdmin || (me && x.lead === me));
+  if (hide && st.t === 1) st.t = 0; if (hide) st.edit = null;
   const field = (k, label, v, type, ph) => `<label style="display:block;font-size:13px;font-weight:700;margin-top:10px">${label}<input name="${k}" type="${type || 'text'}" value="${esc(v || '')}" placeholder="${esc(ph || '')}" style="display:block;width:100%;min-height:44px;border-radius:12px;border:1.5px solid #E4E7EC;padding:0 12px;margin-top:4px;font:inherit"></label>`;
   const form = x => `<form class="card" id="dutyForm" data-row="${x.row || ''}" style="margin:12px 0;border:2px solid var(--b)"><b>${x.row ? '修改這一場' : '新增場次'}</b>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px">${field('d', '日期', x.d, 'date')}${field('time', '時間', x.time, 'text', '19:30')}</div>
@@ -890,16 +894,16 @@ pages.sokaban = () => {
     ${field('lead', '負責人', x.lead)}<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px">${field('s1', '創價班1', x.s1)}${field('s2', '創價班2', x.s2)}${field('s3', '創價班3', x.s3)}</div>${field('note', '備註', x.note)}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn red" type="submit" style="flex:1">儲存</button><button class="btn ghost" type="button" id="dutyCancel">取消</button>${x.row && isAdmin ? `<button class="btn ghost" type="button" id="dutyDel" style="color:var(--r)">刪除</button>` : ''}</div></form>`;
   const card = (x, i) => st.edit && st.edit.row === x.row && x.row ? form(x) : `<div class="card" style="margin-bottom:12px;border-left:6px solid ${[B, '#FFC20E', R][i % 3]}"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1"><b>${esc(x.ev)}</b>${myRole(x) ? ` <span class="tag y">我是${myRole(x)}</span>` : ''}<div style="font-size:13px;color:var(--mute)">${md(x.date)}（${WK[x.date.getDay()]}）${esc(x.time)}${x.place ? '・' + esc(x.place) : ''}${x.gather ? '・集合 ' + esc(x.gather) : ''}</div></div>${liveDuty && canEdit(x) ? `<button class="chip" data-dedit="${x.row}" style="font-size:14px;padding:0 12px">修改</button>` : ''}</div>
-    <div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>
+    ${hide ? '' : `<div class="kv" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-top:10px"><div>負責人<b>${esc(x.lead || '待排')}</b></div><div>創價班<b>${crew(x).length ? crew(x).map(esc).join('、') : '待排'}</b></div></div>`}
     ${x.note ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">備註：${esc(x.note)}</div>` : ''}</div>`;
   return `<div class="dark" style="background:var(--ink);color:#fff;position:relative;overflow:hidden;padding-bottom:24px">${head('home', '人才單位')}<div class="ttl"><div class="eyebrow" style="color:var(--y)">SOKAHAN</div><h1 style="color:#fff">創價班</h1><p class="sub" style="color:#D0D5DD">守護會員，就是守護廣布的前線。</p></div></div>
-  <div class="tabs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單', '年度企劃'].map((t, i) => `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
-  ${st.t === 0 ? `<div class="card" style="margin:16px 20px 0;background:var(--y)"><div style="font-size:13px;font-weight:700">我的下一次執勤</div><div style="font-size:24px;font-weight:900">${next ? md(next.date) + '（' + WK[next.date.getDay()] + '）' + esc(next.time) : '目前沒有排到你'}</div><div style="font-size:14px">${next ? esc(next.ev) + (myRole(next) ? '・' + myRole(next) : '') + (next.gather ? '・集合 ' + esc(next.gather) : '') : '排班後這裡會顯示你的下一場'}</div></div>
-  <section class="sec"><div class="sechead"><h2>近期執勤表</h2>${liveDuty ? (isAdmin ? `<button class="chip" id="dutyAdd" style="font-size:14px">＋ 新增場次</button>` : '') : '<span class="sample">示範：活動取自日曆，人員待執勤表</span>'}</div>
+  <div class="tabs" style="grid-template-columns:repeat(${hide ? 2 : 3},minmax(0,1fr));margin-top:-14px;position:relative">${['執勤表', '班員名單', '年度企劃'].map((t, i) => hide && i === 1 ? '' : `<button class="${st.t === i ? 'on' : ''}" data-sk="${i}">${t}</button>`).join('')}</div>
+  ${st.t === 0 ? `${hide ? '' : `<div class="card" style="margin:16px 20px 0;background:var(--y)"><div style="font-size:13px;font-weight:700">我的下一次執勤</div><div style="font-size:24px;font-weight:900">${next ? md(next.date) + '（' + WK[next.date.getDay()] + '）' + esc(next.time) : '目前沒有排到你'}</div><div style="font-size:14px">${next ? esc(next.ev) + (myRole(next) ? '・' + myRole(next) : '') + (next.gather ? '・集合 ' + esc(next.gather) : '') : '排班後這裡會顯示你的下一場'}</div></div>`}
+  <section class="sec"><div class="sechead"><h2>近期執勤表</h2>${liveDuty ? (isAdmin && !hide ? `<button class="chip" id="dutyAdd" style="font-size:14px">＋ 新增場次</button>` : '') : '<span class="sample">示範：活動取自日曆，人員待執勤表</span>'}</div>
   ${st.edit && !st.edit.row ? form(st.edit) : ''}
   ${list.map(card).join('') || '<p class="card" style="color:var(--mute);font-size:14px">還沒有排任何場次。</p>'}</section>`
   : st.t === 2 ? planTab(st) : `<section class="sec"><div class="sechead"><h2>班員 ${ps.length} 人</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.hq)}・${esc(aName(p.area))}・${esc(p.group)}</small></div>${telOf(p)}</div>`).join('')}</div></section>`}
-  ${st.t === 2 ? '' : `<p class="note">${liveDuty ? '執勤表存在試算表的「創價班」分頁：負責人可以直接在試算表填，也可以在這裡按「修改」。區級可以新增場次。' : '登入後會顯示試算表「創價班」分頁的執勤表。'}${live() && auth.duty && auth.duty.error ? `<br><span style="color:var(--r)">讀不到執勤表（${esc(auth.duty.error)}）</span>` : ''}</p>`}`;
+  ${st.t === 2 ? '' : `<p class="note">${hide ? '執勤人員的姓名暫停顯示，資料還在試算表的「創價班」分頁。' : liveDuty ? '執勤表存在試算表的「創價班」分頁：負責人可以直接在試算表填，也可以在這裡按「修改」。區級可以新增場次。' : '登入後會顯示試算表「創價班」分頁的執勤表。'}${live() && auth.duty && auth.duty.error ? `<br><span style="color:var(--r)">讀不到執勤表（${esc(auth.duty.error)}）</span>` : ''}</p>`}`;
 };
 
 /* ---------- 組織圖（依名單，照登入範圍）---------- */
@@ -1302,7 +1306,7 @@ function guestPage(p) {
   ${inLine ? '' : a2hs()}`;
 }
 const offPage = () => `${head('home', '名單暫停顯示')}
-  <div class="card" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">名單暫時不在網站上顯示</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">夥伴名單、點名、鼓勵和組織圖先停用，資料都還在。行事曆、座談會表、傳達事項和創價班照常可以看。</p><a class="btn" href="#home" style="display:flex;justify-content:center;align-items:center">回首頁</a></div>`;
+  <div class="card" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">名單暫時不在網站上顯示</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">夥伴名單、點名、鼓勵和組織圖先停用，資料都還在。行事曆、座談會時間、傳達事項和創價班執勤時間照常可以看。</p><a class="btn" href="#home" style="display:flex;justify-content:center;align-items:center">回首頁</a></div>`;
 function render() {
   const r = (location.hash || '#home').slice(1);
   const p = pages[r] ? r : 'home';

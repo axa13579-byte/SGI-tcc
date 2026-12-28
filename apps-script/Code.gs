@@ -58,9 +58,9 @@ function handle_(req) {
   const mine = me.listedName ? who_(px, { name: me.listedName, hq: me.hq, br: me.br, area: me.area }).p : null;
   me.pid = mine ? mine.id : '';
 
-  // 名單開關關著：名單、點名、關懷、登入申請都不處理，也不回傳
+  // 名單開關關著：名單、點名、關懷、登入申請、擔當和執勤的填寫都不處理，也不回傳
   const on = rosterOn_();
-  if (!on && /^(checkin|recs|care_add|care_rem|care_to|care_del|check|check_fix|ids_fill|admin_logins|app_ok|app_no)$/.test(req.action || '')) return { ok: false, error: 'roster_off', roster: false };
+  if (!on && /^(checkin|recs|care_add|care_rem|care_to|care_del|check|check_fix|ids_fill|admin_logins|app_ok|app_no|duty_save|meet_role|ev_role)$/.test(req.action || '')) return { ok: false, error: 'roster_off', roster: false };
   if (req.action === 'checkin') return checkin_(ss, req, me, px, inScope);
   if (req.action === 'recs') { const at = Date.now(); return { ok: true, me: me, at: at, recs: readRecs_(ss, inScope, px) }; }
   if (req.action === 'ev_add') return evAdd_(ss, req, me, inScope);
@@ -129,7 +129,7 @@ function handle_(req) {
     return p;
   }).filter(p => p.name && inScope(p));
 
-  return { ok: true, v: 2, roster: on, me: me, people: people, month: thisM, at: recAt, recs: on ? wireRecs_(allRecs, inScope) : [], evx: ownEvents_(ss, me, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead && on ? readCares_(ss, careScope, px, me) : null, docs: readDocs_(ss, me, careLead), hls: readHls_(ss, me, careLead), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) && on ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: months.filter(x => x.n).map(x => x.m), info: months }, ms: Date.now() - t0 };
+  return { ok: true, v: 2, roster: on, me: me, people: people, month: thisM, at: recAt, recs: on ? wireRecs_(allRecs, inScope) : [], evx: ownEvents_(ss, me, inScope), meetings: meetingsFor_(me, inScope, quick), duty: quick ? dutyList_() : dutySafe_(), cal: calSafe_(quick), evroles: evRolesSafe_(ss), cares: careLead && on ? readCares_(ss, careScope, px, me) : null, docs: noNames_(readDocs_(ss, me, careLead), ['by']), hls: noNames_(readHls_(ss, me, careLead), ['by']), settings: siteSettings_(), goals: goalsFor_(ss, me, inScope), apps: canApprove_(me) && on ? readApps_(ss, rows) : null, admin: canApprove_(me), fresh: freshness_(ss, rows), kyodai: (planData_() || {}).site || '', sess: sessMake_(email), trend: { months: trendMonths, have: months.filter(x => x.n).map(x => x.m), info: months }, ms: Date.now() - t0 };
 }
 
 /** 登入後在背景補做的事；座談會表、行事曆如果有重新讀，就把新的一起回給網站 */
@@ -1255,6 +1255,8 @@ function setting_(key) {
 }
 /** 名單開關：「設定」分頁的「名單顯示」填「開」，網站才會顯示名單。沒有這一列、空白或其他字都當成關。改了不用重新部署 */
 const rosterOn_ = () => setting_('名單顯示') === '開';
+/** 名單開關關著時，拿掉有姓名的欄位再送出去 */
+function noNames_(list, keys) { if (!rosterOn_()) list.forEach(o => keys.forEach(k => { delete o[k]; })); return list; }
 // 網站顯示用的設定（年度主題、口號、雲端資料夾連結），在「設定」分頁改，登入後網站就換新
 const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', ''], ['名單顯示', '', '關']];
 function siteSettings_() {
@@ -1287,8 +1289,8 @@ function meetingsFor_(me, inScope, any, ttl) {
     const r = roles[roleKey_(monthOfHq[m.hq], m.hq, m.area, m.grp)] || {};
     return Object.assign({}, m, { mc: m.mc || r.mc || '', relax: m.relax || r.relax || '' });
   });
-  // 名單開關關著：屋主、地址和所有電話不送出去
-  if (!rosterOn_()) list.forEach(m => { ['host', 'addr', 'tel', 'guideTel', 'goshoTel'].forEach(k => { delete m[k]; }); });
+  // 名單開關關著：姓名、地址、電話和備註不送出去
+  if (!rosterOn_()) list.forEach(m => { ['host', 'addr', 'tel', 'guide', 'guideT', 'guideTel', 'gosho', 'goshoT', 'goshoTel', 'mc', 'relax', 'note'].forEach(k => { delete m[k]; }); });
   return Object.assign({ tabs: all.tabs, list: list }, all.stale ? { stale: all.stale } : {});
 }
 
@@ -1422,7 +1424,7 @@ function readEvRoles_(ss, ex) {
     return o;
   }).filter(o => o.d && o.ev && o.d >= from);
 }
-function evRolesSafe_(ss) { try { return { list: readEvRoles_(ss).map(o => { const x = Object.assign({}, o); delete x.amb; return x; }) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function evRolesSafe_(ss) { if (!rosterOn_()) return { list: [] }; try { return { list: readEvRoles_(ss).map(o => { const x = Object.assign({}, o); delete x.amb; return x; }) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 function evRoleSave_(ss, req, me) {
   const ex = evIndex_(ss), f = req.fields || {};
   let e = req.eid ? ex.byId[String(req.eid)] : null;
@@ -1557,7 +1559,7 @@ function readDuty_() {
   list.forEach(o => { if (!o.eid) { const g = evOf_(ex, '', o.d, o.ev, o.time); if (!g.amb && g.e.id.charAt(0) !== 'o') o.eid = g.e.id; } o.rev = dutyRev_(o.r); delete o.r; });
   return list;
 }
-function dutyList_() { try { return { list: readDuty_() }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
+function dutyList_() { try { return { list: noNames_(readDuty_(), ['lead', 's1', 's2', 's3', 'note']) }; } catch (e) { return { error: String(e && e.message || e), list: [] }; } }
 function dutySafe_() {
   try { syncDutyCal_(false); } catch (e) { console.warn('行事曆同步失敗：' + e); }
   return dutyList_();
