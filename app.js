@@ -140,7 +140,7 @@ const loginCall = async token => { const j = await (await fetch(CFG.apiUrl, { me
 async function signIn(token, remembered) {
   auth.state = 'loading'; auth.err = ''; auth.applyFor = null; auth.retry = null; auth.slow = 0; rerender();
   const t0 = performance.now();
-  const slow = setTimeout(() => { auth.slow = 1; const el = document.getElementById('loadMsg'); if (el) el.textContent = '還在讀名單，請再等一下…'; }, 6000);
+  const slow = setTimeout(() => { auth.slow = 1; const el = document.getElementById('loadMsg'); if (el) el.textContent = '還在讀資料，請再等一下…'; }, 6000);
   const transient = j => !j.ok && !BAD_SESS.test(j.error) && !/^(bad_scope|same_name|bad_client|bad_issuer|email_not_verified)$/.test(j.error);
   try {
     let j = null;
@@ -158,7 +158,7 @@ async function signIn(token, remembered) {
       applyLive(j); applyMeetings(j.meetings); auth.tok = token; syncSt.at = Date.now(); syncSt.err = ''; restorePend(); ['meetings', 'attend', 'roster', 'encourage', 'attsum'].forEach(k => delete pages[k].st); if (!remembered) toast('歡迎，' + (j.me.name || j.me.email)); if (!store.get('tour1', 0)) setTimeout(() => showTour(0), 600);
       setTimeout(() => afterLogin(token), 300);
     }
-  } catch (e) { auth.state = 'out'; auth.err = '連不上名單伺服器，請確認網路後再試一次。'; auth.retry = () => signIn(token, remembered); }
+  } catch (e) { auth.state = 'out'; auth.err = '連不上伺服器，請確認網路後再試一次。'; auth.retry = () => signIn(token, remembered); }
   clearTimeout(slow);
   rerender();
 }
@@ -194,7 +194,7 @@ const gate = () => {
   const body = auth.state === 'loading' ? `<p class="loadrow"><i class="spin" aria-hidden="true"></i><span id="loadMsg" role="status">${auth.slow ? '還在讀資料，請再等一下…' : '登入中，正在讀活動和資料…'}</span></p>`
     : inLine ? `<p style="margin:0 0 10px;font-size:14px;font-weight:700">LINE 裡面不能用 Google 登入，請改用手機的瀏覽器打開。</p><a class="btn" style="display:flex;justify-content:center;align-items:center" href="${esc(siteUrl('&t=' + Date.now() + (location.hash || '#home')))}">用瀏覽器打開</a>`
     : `${auth.err ? `<p role="alert" style="margin:0 0 12px;color:var(--r);font-size:14px;font-weight:700;overflow-wrap:anywhere">${esc(auth.err)}</p>` : ''}${auth.retry ? '<button class="btn" id="signRetry" style="width:100%;margin-bottom:12px">再試一次</button>' : ''}${a ? '<p style="margin:0 0 8px;font-size:14px"><b>選錯帳號了嗎？</b>按這裡換一個 Google 帳號：</p>' : ''}<div id="gbtn" style="min-height:44px"></div>${a && a.st !== '待審' && a.st !== '拒絕' ? '<p style="margin:14px 0 0;font-size:14px">帳號沒錯的話，填下面的申請，區幹部核准後就能進來。</p>' : ''}${applyBox()}`;
-  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">${esc(GATE_T[(location.hash || '#home').slice(1)] || '登入看活動和資料')}</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，就能看活動、座談會時間和傳達事項。</p>${body}</div>`;
+  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">${esc(GATE_T[(location.hash || '#home').slice(1)] || '登入看活動和資料')}</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，就能看座談會時間、傳達事項和全部活動。</p>${body}</div>`;
 };
 // 不在登入名單：可以直接送出申請，區級在網站上核准
 const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st === '待審') return '<p style="margin:10px 0 0;font-size:14px;font-weight:700;color:var(--b)">你的申請已經送出，區幹部核准後，再按一次登入就能進來。</p>'; if (a.st === '拒絕') return ''; return `<form id="applyForm" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">申請開通</b>
@@ -360,9 +360,22 @@ const evHq = t => { const a = t.includes('中清本部'), b = t.includes('中興
 const evColor = h => h === '中清本部' ? B : h === '中興本部' ? R : Y;
 const events = D.events.map(([d, s, e, t, p]) => ({ d: parseD(d), ds: d, s, e, t, p, id: d + '|' + evN(t), hq: evHq(t) }));
 // 登入後用即時日曆；讀不到日曆或沒登入才用內建的活動
-const calReady = () => live() && auth.cal && Array.isArray(auth.cal.list) && !auth.cal.error;
-const calEvs = () => calReady() ? auth.cal.list.map(x => ({ d: parseD(x.d), ds: x.d, s: x.s, e: x.e, t: x.t, p: x.p, ed: x.ed || '', id: evId(x.id, x.d, x.t), hq: x.hq || evHq(x.t) })) : events;
-const calInScope = e => calReady() ? (e.hq === '全區' || !auth.me.hq || strip(auth.me.hq) === strip(e.hq)) : inScopeEv(e);
+// 沒登入時用後台給的公開活動（內部會議在後台就拿掉了）
+const calSrc = () => live() ? auth.cal : LIVE ? auth.pub : null;
+const calReady = () => { const c = calSrc(); return !!c && Array.isArray(c.list) && !c.error; };
+let pubBusy = 0;
+async function loadPub() {
+  if (!LIVE || live() || pubBusy || auth.pub && Date.now() - auth.pub.got < 10 * 60e3) return;
+  pubBusy = 1;
+  try {
+    const j = await (await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify({ action: 'public_cal' }) })).json();
+    auth.pub = { got: Date.now(), at: j.at, list: j.ok && !j.off && Array.isArray(j.list) ? j.list : null };
+  } catch (e) { auth.pub = { got: Date.now(), list: null }; }
+  pubBusy = 0;
+  if (!live() && calReady() && !document.querySelector('#applyForm')) quietRender();
+}
+const calEvs = () => calReady() ? calSrc().list.map(x => ({ d: parseD(x.d), ds: x.d, s: x.s, e: x.e, t: x.t, p: x.p, ed: x.ed || '', id: evId(x.id, x.d, x.t), hq: x.hq || evHq(x.t) })) : events;
+const calInScope = e => calReady() ? (e.hq === '全區' || !auth.me || !auth.me.hq || strip(auth.me.hq) === strip(e.hq)) : inScopeEv(e);
 const inScopeEv = ev => ev.hq === '全區' || role.lvl === 0 || myAreas().some(a => a.hq === ev.hq);
 
 /* 活動現在的狀態（台灣時間）：now 進行中／day 今天全天／next 還沒開始／end 已結束 */
@@ -457,7 +470,7 @@ function nextCard() {
   const card = main ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${main.d.getMonth() + 1} 月・週${WK[main.d.getDay()]}</span><span class="num">${main.d.getDate()}</span><span>${(() => { const n = Math.round((main.d - today) / 864e5); return main.st === 'now' ? '進行中' : n <= 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:center"><span style="font-size:12px;font-weight:700;color:var(--r);letter-spacing:2px">${lab[main.st]}</span><b style="font-size:17px;line-height:1.35">${esc(main.t)}</b><span style="font-size:13px;color:var(--mute)">${[time(main), esc(main.p)].filter(Boolean).join('・')}</span></div></a>` : '';
   const lines = rest.slice(0, 4).map(e => `<a href="#calendar"><span class="tag ${e.st === 'now' ? 'r' : e.st === 'day' ? 'y' : 'b'}">${e.st === 'now' ? '進行中' : e.st === 'day' ? '今天全天' : td(e) ? '今天' : '下一場 ' + md(e.d)}</span><span>${e.s ? esc(e.s) + ' ' : ''}${esc(e.t)}</span></a>`);
-  if (ended.length && !listOff()) lines.push(`<a href="#attend"><span class="tag g">今日已結束</span><span>${ended.map(e => esc(e.t)).join('、')}</span><b>補點名 →</b></a>`);
+  if (ended.length && !listOff() && (live() || !LIVE)) lines.push(`<a href="#attend"><span class="tag g">今日已結束</span><span>${ended.map(e => esc(e.t)).join('、')}</span><b>補點名 →</b></a>`);
   const c = auth.cal || {}, bad = live() && (c.stale || c.error || syncSt.err) ? syncRow() : '';
   return card + (lines.length ? `<div class="nextmore">${lines.join('')}</div>` : '') + bad;
 }
@@ -548,10 +561,10 @@ pages.calendar = () => {
   <div class="tabs" role="tablist" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ranges.map((r, i) => `<button role="tab" aria-selected="${i === w}" class="${i === w ? 'on' : ''}" data-calw="${i}">${i ? '下週' : '這週'}<small>${md(r.s)}–${md(r.e)}・${r.list.length} 個活動</small></button>`).join('')}</div>
   ${syncRow()}
   <div style="padding:4px 20px 0">${cur.list.length ? cur.list.map(e => `<div class="ev"><div class="d"><span class="num" style="color:${evColor(e.hq)}">${md(e.d)}</span><small>週${WK[e.d.getDay()]}</small></div><div class="c" style="border-color:${evColor(e.hq)}"><span class="k" style="color:${evColor(e.hq)}">${esc(e.hq)}${{ now: '・進行中', end: '・已結束' }[+e.d <= +today ? evState(e, nowTP()) : ''] || ''}</span><b>${esc(e.t)}</b><span>${e.s ? esc(e.s) + '–' + esc(e.e) : '整天'}${e.p ? '・' + esc(e.p) : ''}</span>${roleBlock(e)}</div></div>`).join('') : '<p class="card" style="margin-top:12px">這週日曆上還沒有活動。</p>'}</div>
-  <div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+  ${LIVE && !live() ? '<p class="note">這裡只有一般活動，幹部會議、彩排等內部行程登入後才看得到。藍色是中清本部、紅色是中興本部、黃色是全區活動。</p><div style="margin:10px 20px 0"><button type="button" class="chip on" data-login="1">登入看全部活動</button></div>' : `<div style="margin:22px 20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     <a class="btn" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(calId)}">訂閱 Google 日曆</a>
     <a class="btn ghost" href="https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calId)}&ctz=Asia%2FTaipei">看完整行事曆</a></div>
-  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '日曆改了，按「更新」就會換成最新的；切回網站時超過 ' + SYNC_MIN + ' 分鐘也會自動更新。' + (listOff() ? '擔當和執勤的姓名暫停顯示。' : '場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。') : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`;
+  <p class="note">藍色是中清本部、紅色是中興本部、黃色是全區活動，只會列出你所屬本部和全區的活動。${liveCal ? '日曆改了，按「更新」就會換成最新的；切回網站時超過 ' + SYNC_MIN + ' 分鐘也會自動更新。' + (listOff() ? '擔當和執勤的姓名暫停顯示。' : '場控、司儀等擔當存在「活動擔當」分頁，創價班從「創價班」分頁帶過來。') : '活動資料為 ' + esc(D.calendarFetched) + ' 從日曆抓下的版本，正式版會即時抓。'}</p>`}`;
 };
 
 // 分享座談會：不帶屋主姓名、地址、電話
@@ -1355,13 +1368,17 @@ const navMap = { home: 'home', calendar: 'calendar', encourage: 'encourage', ros
 // 還沒登入：只放登入、口號和抽火種，不顯示範例人名、數字和舊活動
 const PAGE_NAMES = { calendar: '行事曆', meetings: '座談會表', encourage: '鼓勵', roster: '名單', attend: '活動點名', attsum: '出席統整表', students: '學生部', sokaban: '創價班', org: '組織層級', files: '傳達事項', trend: '出席趨勢', report: '開會報告', approve: '登入申請', logins: '登入狀況', check: '資料核對' };
 function guestPage(p) {
+  const pub = calReady();
+  if (pub && p === 'calendar') return pages.calendar() + `<div style="height:8px"></div>${gate()}`;
   if (p !== 'home') return `${head('home', '首頁')}${title('SIGN IN', '', PAGE_NAMES[p] || '名單', '', '登入後就看得到。')}${gate()}`;
-  return `<div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div></div>
-  <section class="hero guest" aria-label="年度主題">
+  return `<div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>${pub ? '<button type="button" class="chip on" data-login="1">登入</button>' : ''}</div>
+  <section class="hero guest${pub ? ' pub' : ''}" aria-label="年度主題">
     <div class="t"><small>${esc(D.settings.year)}・ROAD TO 100</small><div>${esc(D.settings.theme).replace(' ', '<br>')}</div></div>
     <div class="bt"><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
   </section>
+  ${pub ? nextCard() : ''}
   ${gate()}
+  ${pub ? weekCard() : ''}
   ${fireTile()}
   ${inLine ? '' : a2hs()}`;
 }
@@ -1372,7 +1389,8 @@ function render() {
   const p = pages[r] ? r : 'home';
   const off = listOff() && OFF_PAGES.includes(p);
   app.innerHTML = LIVE && !live() && p !== 'fire' ? guestPage(p) : off ? offPage() : pages[p]();
-  document.body.classList.toggle('listoff', listOff());
+  document.body.classList.toggle('listoff', listOff() || LIVE && !live());
+  if (LIVE && !live() && auth.state !== 'loading') setTimeout(loadPub, 0);
   if (p === 'org' && !off && (!LIVE || live())) orgAfter();
   mountBtn(); attShow();
   document.body.classList.toggle('guest', LIVE && !live() && p !== 'fire');
@@ -1411,6 +1429,7 @@ app.addEventListener('click', e => {
   const t = e.target.closest('button');
   if (!t) return;
   const d = t.dataset;
+  if (d.login) { document.querySelector('.card.login')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   if (d.sync) return syncAll(true, true);
   if (d.rem !== undefined) { const [act, ...k] = d.rem.split('|'); return remGo(act, k.join('|')); }
   if (d.ck) { const st = pages.check.st; if (d.ck === 'again') { st.err = ''; return rerender(); } if (d.ck === 'fill' && confirm('先備份整份試算表，再把識別碼填進舊紀錄的空白欄位。原本的內容不會改。開始？')) { st.busy = true; rerender(); checkApi({ action: 'ids_fill' }); } return; }

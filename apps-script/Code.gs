@@ -39,6 +39,7 @@ function doPost(e) {
 
 function handle_(req) {
   const t0 = Date.now();
+  if (req.action === 'public_cal') return publicCal_();
   const who = verifyToken_(req.idToken), email = who.email;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const users = readTab_(ss, '登入名單');
@@ -1257,8 +1258,10 @@ function setting_(key) {
 const rosterOn_ = () => setting_('名單顯示') === '開';
 /** 名單開關關著時，拿掉有姓名的欄位再送出去 */
 function noNames_(list, keys) { if (!rosterOn_()) list.forEach(o => keys.forEach(k => { delete o[k]; })); return list; }
+// 標題有這些字的活動，登入後才看得到。「設定」分頁「免登入不顯示的字」可以改（頓號隔開），空白就用這一組；改了最多十分鐘生效
+const PUB_HIDE = '區級、本部級、預備會、彩排、御本尊、區會、區長會、運營、幹部、說明會、布置、佈置、內部';
 // 網站顯示用的設定（年度主題、口號、雲端資料夾連結），在「設定」分頁改，登入後網站就換新
-const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', ''], ['名單顯示', '', '關']];
+const SITE_SETTINGS = [['年度主題', 'theme', '邁向創立100周年 踴躍前進之年'], ['年度', 'year', '2027'], ['中區口號', 'slogan', '一人立起，中區沸騰'], ['男子部雲端資料夾', 'drive', ''], ['名單顯示', '', '關'], ['免登入看活動', '', '開'], ['免登入不顯示的字', '', PUB_HIDE]];
 function siteSettings_() {
   const o = {};
   try {
@@ -1573,13 +1576,29 @@ function dutySafe_() {
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
 /** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
-function calEvents_(any, ttl) { return cached_('cal', 'cal_v4_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), ttl || 600, any, readCal_); }
+function calEvents_(any, ttl) { return cached_('cal', 'cal_v5_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), ttl || 600, any, readCal_); }
 function readCal_() {
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31);
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 32);
-  const list = calFetch_(from, end).map(x => { const o = { id: x.id, d: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: x.hq }; if (x.ed !== x.d) o.ed = x.ed; return o; });
+  const list = calFetch_(from, end).map(x => { const o = { id: x.id, d: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: x.hq }; if (x.ed !== x.d) o.ed = x.ed; if (x.pv) o.pv = 1; return o; });
   return { list: list, from: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), at: Utilities.formatDate(now, TZ, 'MM/dd HH:mm'), ts: Date.now() };
+}
+/** 沒登入也能看的活動：只有名稱、日期、時間、地點、所屬本部。內部會議在讀日曆時就標好（pv），這裡整場拿掉 */
+function publicCal_() {
+  const sw = setting_('免登入看活動');
+  if (sw && sw !== '開') return { ok: true, off: true, list: [] };
+  const c = calSafe_(false);
+  if (c.error) return { ok: false, error: 'cal' };
+  const now = new Date(), mon = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6), TZ, 'yyyy-MM-dd');
+  return { ok: true, at: c.at, list: c.list.filter(x => !x.pv && (x.ed || x.d) >= mon).map(x => { const o = { d: x.d, s: x.s, e: x.e, t: x.t, p: x.p, hq: x.hq }; if (x.ed) o.ed = x.ed; return o; }) };
+}
+/** 內部會議，或標題、地點出現名單上的姓名、電話、門牌：不給沒登入的人看。看的是日曆原本的整段標題 */
+function privTest_(ss) {
+  const flat = v => String(v || '').normalize('NFKC').replace(/\s/g, '');
+  const words = (setting_('免登入不顯示的字') || PUB_HIDE).split(/[、,，;；\s]+/).map(flat).filter(Boolean);
+  const names = tabOnce_(ss, '名單').map(r => flat(pick_(r, ['姓名']))).filter(n => n.length > 1);
+  return v => { const x = flat(v); return words.some(w => x.indexOf(w) >= 0) || names.some(n => x.indexOf(n) >= 0) || /\d[\d\-()]{6,}\d/.test(x) || /[路街巷弄段]\D{0,6}\d+(之\d+)?號/.test(x) || /\d+巷|\d+弄/.test(x); };
 }
 /** 讀日曆，配好場次ID、所屬本部，並記進「場次」分頁 */
 function calFetch_(from, end) {
@@ -1588,6 +1607,7 @@ function calFetch_(from, end) {
   if (!cal) throw new Error('找不到行事曆「' + name + '」');
   const ss = SpreadsheetApp.getActiveSpreadsheet(), f = (d, p) => Utilities.formatDate(d, TZ, p);
   const hqs = Object.keys(tabOnce_(ss, '名單').reduce((o, r) => { const h = pick_(r, ['本部']); if (/本部$/.test(h)) o[h] = 1; return o; }, {}));
+  const priv = privTest_(ss);
   const list = cal.getEvents(from, end).map(e => {
     const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
@@ -1600,7 +1620,7 @@ function calFetch_(from, end) {
     // 「只改這次之後」的重複活動，代碼後面會多 _R日期，拿掉才認得是同一個系列
     const raw = String(e.getId() || ''), u = hash_(raw.replace(/_R\d{8}(T\d{6})?Z?(?=@|$)/, ''));
     return { u: u, rec: !!e.isRecurringEvent(), oldKey: Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, raw)).slice(0, 10) + d.slice(5).replace('-', ''),
-      d: d, s: all ? '' : f(st, 'HH:mm'), e: all ? '' : f(en, 'HH:mm'), ed: f(all ? new Date(en.getTime() - 1000) : en, 'yyyy-MM-dd'), t: t, p: safe_(p, 60), hq0: hit.length === 1 ? hit[0] : '全區', src: '日曆', cal: u };
+      d: d, s: all ? '' : f(st, 'HH:mm'), e: all ? '' : f(en, 'HH:mm'), ed: f(all ? new Date(en.getTime() - 1000) : en, 'yyyy-MM-dd'), t: t, p: safe_(p, 60), hq0: hit.length === 1 ? hit[0] : '全區', src: '日曆', cal: u, pv: priv(e.getTitle() + ' ' + e.getLocation()) };
   });
   const cnt = {};
   list.forEach(x => { const k = x.u + x.d; cnt[k] = (cnt[k] || 0) + 1; });
