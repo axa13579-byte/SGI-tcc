@@ -425,3 +425,21 @@ body:has(#attFloat) #app{padding-bottom:160px}
 /* 名單開關關著：選單不放名單類的頁面 */
 .listoff #nav a[data-r="encourage"],.listoff #nav a[data-r="roster"],.listoff #nav a[data-r="attend"],.listoff #nav a[data-r="students"],.listoff #nav a[data-r="org"],.listoff #nav a[data-r="trend"],.listoff #nav a[data-r="report"]{display:none!important}
 .listoff #nav a[data-r="files"]{display:flex}
+
+/* 首頁：這週活動、座談會日期、搜尋入口 */
+.homeq{display:flex;align-items:center;gap:10px;margin:14px 16px 0;min-height:50px;padding:0 16px;border-radius:16px;border:1.5px solid #D0D5DD;background:#fff;color:var(--mute);font-size:16px}
+.homeq svg{color:var(--b);flex:none}
+.wkrow{color:var(--ink)}.wkd{width:54px;flex:none;text-align:center}.row .wkd b{font-size:20px;line-height:1.1}.row .wkd small{font-weight:700}
+.list>.wkh{margin:0;padding:10px 16px;font-size:13px;font-weight:700;color:var(--mute);background:#F9FAFB}
+.mtsum{margin:-4px 0 10px;font-size:14px;color:var(--mute)}
+.mtdays{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
+.mtdays a{background:#fff;border-radius:16px;padding:10px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--ink);box-shadow:0 4px 14px rgba(16,24,40,.05);font-size:13px}
+.mtdays small{font-size:13px;font-weight:700;color:var(--mute)}.mtdays .num{font-size:20px;line-height:1.2;color:var(--b);font-weight:400}
+.mtdays i{font-style:normal;font-size:12px;font-weight:700;background:var(--y);border-radius:8px;padding:1px 6px}
+.past{opacity:.5}
+.tag.newt{background:var(--r);color:#fff}
+.fmonths{padding:12px 20px 0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.fmonths::-webkit-scrollbar{display:none}.fmonths .chip{flex:none}
+@media (min-width:1000px){.homeq{margin-left:0;margin-right:0;max-width:720px}.fmonths{padding-left:0;padding-right:0}}
+/* 登入後主視覺縮矮，今天的活動在第一個畫面就看得到 */
+.hero.slim{height:236px;background-position:68% 64%}.hero.slim .t{top:14px}.hero.slim .t div{font-size:19px}.hero.slim .bt{bottom:14px}.hero.slim .bt h1{font-size:40px}.hero.slim .bt .sl{font-size:16px}
+@media (min-width:1000px){.hero.slim{height:300px}}
