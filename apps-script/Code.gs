@@ -1576,7 +1576,7 @@ function dutySafe_() {
  */
 const DUTY_CAL_NAME = '台中中區男子部課表';
 /** 網站「活動提醒」：前後一個月的行事曆活動（行事曆頁只顯示這週和下週，其他給補點名、學生部活動提醒用），暫存 10 分鐘 */
-function calEvents_(any, ttl) { return cached_('cal', 'cal_v5_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), ttl || 600, any, readCal_); }
+function calEvents_(any, ttl) { return cached_('cal', 'cal_v6_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd'), ttl || 600, any, readCal_); }
 function readCal_() {
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31);
@@ -1608,6 +1608,8 @@ function calFetch_(from, end) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), f = (d, p) => Utilities.formatDate(d, TZ, p);
   const hqs = Object.keys(tabOnce_(ss, '名單').reduce((o, r) => { const h = pick_(r, ['本部']); if (/本部$/.test(h)) o[h] = 1; return o; }, {}));
   const priv = privTest_(ss);
+  // 整天活動的最後一天用天數算，不看幾點結束：專案時區跟台灣不同時，隔天零點會變成隔天早上，多算一天
+  const lastDay = (d, st, en) => { const [y, m, n] = d.split('-').map(Number); return f(new Date(Date.UTC(y, m - 1, n + Math.max(1, Math.round((en - st) / 864e5)) - 1, 4)), 'yyyy-MM-dd'); };
   const list = cal.getEvents(from, end).map(e => {
     const lines = String(e.getTitle() || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     let t = lines[0] || '', p = String(e.getLocation() || '').trim() || lines.slice(1).join(' ');
@@ -1620,7 +1622,7 @@ function calFetch_(from, end) {
     // 「只改這次之後」的重複活動，代碼後面會多 _R日期，拿掉才認得是同一個系列
     const raw = String(e.getId() || ''), u = hash_(raw.replace(/_R\d{8}(T\d{6})?Z?(?=@|$)/, ''));
     return { u: u, rec: !!e.isRecurringEvent(), oldKey: Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, raw)).slice(0, 10) + d.slice(5).replace('-', ''),
-      d: d, s: all ? '' : f(st, 'HH:mm'), e: all ? '' : f(en, 'HH:mm'), ed: f(all ? new Date(en.getTime() - 1000) : en, 'yyyy-MM-dd'), t: t, p: safe_(p, 60), hq0: hit.length === 1 ? hit[0] : '全區', src: '日曆', cal: u, pv: priv(e.getTitle() + ' ' + e.getLocation()) };
+      d: d, s: all ? '' : f(st, 'HH:mm'), e: all ? '' : f(en, 'HH:mm'), ed: all ? lastDay(d, st, en) : f(en, 'yyyy-MM-dd'), t: t, p: safe_(p, 60), hq0: hit.length === 1 ? hit[0] : '全區', src: '日曆', cal: u, pv: priv(e.getTitle() + ' ' + e.getLocation()) };
   });
   const cnt = {};
   list.forEach(x => { const k = x.u + x.d; cnt[k] = (cnt[k] || 0) + 1; });
