@@ -443,3 +443,5 @@ body:has(#attFloat) #app{padding-bottom:160px}
 /* 登入後主視覺縮矮，今天的活動在第一個畫面就看得到 */
 .hero.slim{height:236px;background-position:68% 64%}.hero.slim .t{top:14px}.hero.slim .t div{font-size:19px}.hero.slim .bt{bottom:14px}.hero.slim .bt h1{font-size:40px}.hero.slim .bt .sl{font-size:16px}
 @media (min-width:1000px){.hero.slim{height:300px}}
+/* 沒登入但有公開活動：主視覺再矮一點，活動和登入都在第一個畫面 */
+@media (max-width:999px){.hero.guest.pub{height:150px;background-position:68% 64%}.hero.guest.pub .t{display:none}.hero.guest.pub .bt h1{font-size:40px}}
