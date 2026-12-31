@@ -191,10 +191,10 @@ const GATE_T = { calendar: '登入查看活動', attend: '登入開始點名', m
 const gate = () => {
   if (!LIVE || live()) return '';
   const a = auth.applyFor;
-  const body = auth.state === 'loading' ? `<p class="loadrow"><i class="spin" aria-hidden="true"></i><span id="loadMsg" role="status">${auth.slow ? '還在讀名單，請再等一下…' : '登入中，正在讀你的名單…'}</span></p>`
+  const body = auth.state === 'loading' ? `<p class="loadrow"><i class="spin" aria-hidden="true"></i><span id="loadMsg" role="status">${auth.slow ? '還在讀資料，請再等一下…' : '登入中，正在讀活動和資料…'}</span></p>`
     : inLine ? `<p style="margin:0 0 10px;font-size:14px;font-weight:700">LINE 裡面不能用 Google 登入，請改用手機的瀏覽器打開。</p><a class="btn" style="display:flex;justify-content:center;align-items:center" href="${esc(siteUrl('&t=' + Date.now() + (location.hash || '#home')))}">用瀏覽器打開</a>`
     : `${auth.err ? `<p role="alert" style="margin:0 0 12px;color:var(--r);font-size:14px;font-weight:700;overflow-wrap:anywhere">${esc(auth.err)}</p>` : ''}${auth.retry ? '<button class="btn" id="signRetry" style="width:100%;margin-bottom:12px">再試一次</button>' : ''}${a ? '<p style="margin:0 0 8px;font-size:14px"><b>選錯帳號了嗎？</b>按這裡換一個 Google 帳號：</p>' : ''}<div id="gbtn" style="min-height:44px"></div>${a && a.st !== '待審' && a.st !== '拒絕' ? '<p style="margin:14px 0 0;font-size:14px">帳號沒錯的話，填下面的申請，區幹部核准後就能進來。</p>' : ''}${applyBox()}`;
-  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">${esc(GATE_T[(location.hash || '#home').slice(1)] || '登入看你的名單')}</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，只會看到你負責範圍的人和電話。</p>${body}</div>`;
+  return `<div class="card login" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">${esc(GATE_T[(location.hash || '#home').slice(1)] || '登入看活動和資料')}</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">用自己的 Google 帳號登入，就能看活動、座談會時間和傳達事項。</p>${body}</div>`;
 };
 // 不在登入名單：可以直接送出申請，區級在網站上核准
 const applyBox = () => { const a = auth.applyFor; if (!a) return ''; if (a.st === '待審') return '<p style="margin:10px 0 0;font-size:14px;font-weight:700;color:var(--b)">你的申請已經送出，區幹部核准後，再按一次登入就能進來。</p>'; if (a.st === '拒絕') return ''; return `<form id="applyForm" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">申請開通</b>
@@ -417,15 +417,33 @@ function goalBlock(sample) {
     ${sign != null ? `<div style="background:#FDE7EA;border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:700"><span>今年新簽卡</span><span><span class="num" style="font-size:22px;color:var(--r)">${sign}</span> 人</span></div>` : ''}
     </div></section>`;
 }
-// 首頁「座談會週」：照目前的座談會表算日期和場次
-function meetWeek() {
-  const ds = meetings.filter(m => m.date).map(m => m.date).sort((a, b) => a - b);
-  if (!meetings.length) return live() ? '座談會表還沒有資料，看座談會表 →' : '看座談會表 →';
-  const md = d => (d.getMonth() + 1) + '/' + d.getDate();
-  const y = meetings.filter(m => m.youth).length;
-  const span = ds.length ? md(ds[0]) + (ds.length > 1 && +ds[ds.length - 1] !== +ds[0] ? '–' + md(ds[ds.length - 1]) : '') + ' ' : '';
-  const over = ds.length && ds[ds.length - 1] < today;
-  return `${y ? '<span class="tag y">青年主打</span>' : ''}${span}共 ${meetings.length} 場座談會${y ? `，${y} 場青年主打` : ''}${over ? '（已結束，等下個月的表）' : '，一起去衝！'}`;
+// 首頁「座談會」：自己地區的場次直接列出來；沒有綁地區的，列每一天有幾場。月份照試算表最新的那一張
+function meetCard() {
+  const ds = meetings.filter(m => m.date).sort((a, b) => a.date - b.date || String(a.time).localeCompare(String(b.time)));
+  const sec = (t, body) => `<section class="sec"><div class="sechead"><h2>${t}</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>${body}</section>`;
+  if (!ds.length) return sec('座談會', `<p class="card" style="margin:0;font-size:14px;color:var(--mute)">${meetings.length ? '日期還沒排好，先到座談會表看組別。' : '座談會表還沒有資料。'}</p>`);
+  const a = ds[0].date, z = ds[ds.length - 1].date, t = `${a.getMonth() + 1} 月座談會`, y = meetings.filter(m => m.youth).length;
+  const span = md(a) + (+a !== +z ? '–' + md(z) : '');
+  const sum = `<p class="mtsum">${span}，共 ${meetings.length} 場${y ? `・<span class="tag y">青年主打</span> ${y} 場` : ''}${z < today ? '（已結束，等下個月的表）' : ''}</p>`;
+  const area = live() ? strip(auth.me.area) : role.area;
+  const my = area ? ds.filter(m => strip(m.area) === area && (!live() || !auth.me.br || !m.br || strip(m.br) === strip(auth.me.br))) : [];
+  if (my.length) return sec(t, `${sum}<div class="list">${my.map(m => `<a class="row wkrow${m.date < today ? ' past' : ''}" href="#meetings"><span class="wkd"><b class="num">${md(m.date)}</b><small>週${WK[m.date.getDay()]}</small></span><div class="main"><b>${esc(m.grp)}組</b><small>${esc([m.time, aName(strip(m.area))].filter(Boolean).join('・'))}</small></div>${m.youth ? '<span class="tag y">青年主打</span>' : ''}</a>`).join('')}</div>`);
+  const by = new Map(); ds.forEach(m => { const k = +m.date; if (!by.has(k)) by.set(k, { d: m.date, n: 0, y: 0 }); const x = by.get(k); x.n++; if (m.youth) x.y++; });
+  return sec(t, `${sum}<div class="mtdays">${[...by.values()].map(x => `<a href="#meetings" class="${x.d < today ? 'past' : ''}"><small>週${WK[x.d.getDay()]}</small><b class="num">${md(x.d)}</b><span>${x.n} 場</span>${x.y ? `<i>主打 ${x.y}</i>` : ''}</a>`).join('')}</div>`);
+}
+// 首頁「這週活動」：明天到這週日；剩不到三場就接著列之後的。今天的在上面的活動卡
+function weekCard() {
+  const now = nowTP(), sun = addD(wk0, 6), main = nextCard.main;
+  const up = calEvs().filter(e => calInScope(e) && e.d > today && e.id !== main && evState(e, now) !== 'end').sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s)));
+  const wk = up.filter(e => e.d <= sun), later = up.filter(e => e.d > sun).slice(0, Math.max(0, 3 - wk.length));
+  if (!up.length) return '';
+  const row = e => `<a class="row wkrow" href="#calendar" data-wk="${e.d <= sun ? 0 : 1}"><span class="wkd"><b class="num" style="color:${evColor(e.hq)}">${md(e.d)}</b><small>週${WK[e.d.getDay()]}</small></span><div class="main"><b>${esc(e.t)}</b><small>${esc([e.s ? e.s + (e.e ? '–' + e.e : '') : '整天', e.p].filter(Boolean).join('・'))}</small></div></a>`;
+  return `<section class="sec"><div class="sechead"><h2>這週活動</h2><a href="#calendar" style="font-size:14px;font-weight:700">看行事曆 →</a></div><div class="list">${wk.slice(0, 8).map(row).join('') || '<p class="wkh">這週接下來沒有其他活動</p>'}${wk.length > 8 ? `<p class="wkh">這週還有 ${wk.length - 8} 場，請看行事曆</p>` : ''}${later.length ? `<p class="wkh">接下來</p>${later.map(row).join('')}` : ''}</div></section>`;
+}
+// 首頁「最新傳達事項」：最近上傳的三份，點了直接看
+function newDocs() {
+  const l = liveDocs() ? docList().sort((a, b) => b.at - a.at).slice(0, 3) : [];
+  return l.length ? `<section class="sec"><div class="sechead"><h2>最新傳達事項</h2><a href="#files" style="font-size:14px;font-weight:700">找全部資料 →</a></div><div class="list">${l.map(d => docRow(d, false)).join('')}</div></section>` : '';
 }
 // 首頁活動卡：進行中 → 今天接下來 → 今天全天 → 之後最近的一場；已結束的不再當「下一場」，但可以補登
 const homeSig = () => { const now = nowTP(); return calEvs().filter(calInScope).map(e => evState(e, now)[0]).join(''); };
@@ -433,7 +451,7 @@ function nextCard() {
   const now = nowTP(), all = calEvs().filter(calInScope).map(e => Object.assign({ st: evState(e, now) }, e)).sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s)));
   const on = all.filter(e => e.st === 'now'), day = all.filter(e => e.st === 'day'), nx = all.filter(e => e.st === 'next'), td = e => +e.d === +today;
   const main = on[0] || nx.filter(td)[0] || day[0] || nx[0], ended = all.filter(e => e.st === 'end' && (td(e) || e.ed === ymd(today)));
-  const rest = [...on, ...nx.filter(td), ...day].filter(e => e !== main); if (main && main.st !== 'next' && !nx.some(td) && nx[0]) rest.push(nx[0]);
+  const rest = [...on, ...nx.filter(td), ...day].filter(e => e !== main); nextCard.main = main ? main.id : '';
   const lab = { now: 'NOW・進行中', day: 'TODAY・全天活動', next: 'NEXT・下一場' };
   const time = e => e.s ? (e.st === 'now' ? esc(e.s + (e.e ? '–' + e.e : '')) : esc(e.s) + ' 開始') : '整天';
   const card = main ? `<a class="next card" href="#calendar" style="color:inherit"><div class="datebox"><span>${main.d.getMonth() + 1} 月・週${WK[main.d.getDay()]}</span><span class="num">${main.d.getDate()}</span><span>${(() => { const n = Math.round((main.d - today) / 864e5); return main.st === 'now' ? '進行中' : n <= 0 ? '就是今天' : '倒數 ' + n + ' 天'; })()}</span></div>
@@ -449,17 +467,20 @@ const fireTile = () => `<div class="duo" style="grid-template-columns:minmax(0,1
 pages.home = () => {
   const ppl = myPeople();
   const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
-  const tiles = [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
+  // 名單關著時只放用得到的六格，不重複；「名單顯示」改回「開」就換回原本九格
+  const tiles = listOff() ? [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['找資料', '資', 'files', R, '#FDE7EA'], ['創價班執勤', '創', 'sokaban', B, '#E7EDFA', 0], ['創價班年度企劃', '企', 'sokaban', Y, '#FFF4D1', 2], ['抽火種', '火', 'fire', R, '#FDE7EA']] : [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
   return `
   <div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>
   <a class="fire" href="#fire"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#FFC20E" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/></svg>抽火種</a></div>
-  <section class="hero" aria-label="年度主題">
+  <section class="hero${live() ? ' slim' : ''}" aria-label="年度主題">
     <div class="t"><small>${esc(D.settings.year)}・ROAD TO 100</small><div>${esc(D.settings.theme).replace(' ', '<br>')}</div></div>
     <div class="bt"><p>${esc(role.name)}，早安・${esc(role.title)}</p><h1>今日出陣</h1><div class="sl"><span class="tri" aria-hidden="true"><i></i><i></i><i></i></span>${esc(D.settings.slogan)}</div></div>
   </section>
-  ${roleSelect()}
+  ${live() ? '' : roleSelect()}
+  ${live() ? '<a class="search homeq" href="#files" data-goq="1"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>搜尋資料、重點或活動</a>' : ''}
   ${nextCard()}
-  ${listOff() ? fireTile() : (() => { const C = careStats(ppl), next = C.sug.slice(0, 3), n = C.need.length, done = C.cared.length; return `<div class="duo">
+  ${weekCard()}
+  ${listOff() ? '' : (() => { const C = careStats(ppl), next = C.sug.slice(0, 3), n = C.need.length, done = C.cared.length; return `<div class="duo">
     <div class="tcare"><svg class="tc-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
      <span class="tk">ENCOURAGE<b>鼓勵對象</b></span>
      <span class="tc-n"><span class="num">${C.pend.length}</span><small>位待關心</small></span>
@@ -474,14 +495,16 @@ pages.home = () => {
   </div>`; })()}
   ${adminCard()}
   ${dueCard()}
-  ${a2hs()}
+  ${meetCard()}
+  ${newDocs()}
   ${hlCards(4)}
+  ${listOff() ? fireTile() : ''}
+  ${a2hs()}
   <section class="sec"><div class="sechead"><h2>功能</h2></div><div class="grid3">
-    ${tiles.filter(x => !listOff() || !OFF_PAGES.includes(x[2])).map(([n, ch, h, c, bg]) => `<a class="tile" href="#${h}"><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
+    ${tiles.map(([n, ch, h, c, bg, sk]) => `<a class="tile" href="#${h}"${sk === undefined ? '' : ` data-skt="${sk}"`}><i style="background:${bg};color:${c}">${ch}</i>${n}</a>`).join('')}
   </div>${live() ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px">${listOff() ? '' : '<a class="chip" href="#trend" style="justify-content:center;font-size:14px">出席趨勢</a>'}${!listOff() && (isLeader(auth.me.role) || auth.me.scope === '全區') ? '<a class="chip" href="#report" style="justify-content:center;font-size:14px">開會報告</a>' : ''}<button class="chip" id="tourOpen" style="justify-content:center;font-size:14px">使用教學</button></div>` : ''}</section>
-  <section class="sec"><div class="sechead"><h2>座談會週</h2><a href="#meetings" style="font-size:14px;font-weight:700">看座談會表 →</a></div>
-    <a class="banner" href="#meetings" style="margin:0;width:100%">${meetWeek()}</a></section>
-  ${goalBlock(goals)}`;
+  ${goalBlock(goals)}
+  ${live() ? roleSelect() : ''}`;
 };
 
 // 一鍵傳到 LINE（手機會打開 LINE 選聊天室；電腦改成複製文字）
@@ -1129,7 +1152,8 @@ pages.report = () => {
 const D_SET = () => (window.DATA && window.DATA.settings) || {};
 /* ---------- 第一次登入的簡單教學 ---------- */
 const TOUR = [
-  ['歡迎來到中區男子部網站', '首頁有「下一場」活動、要關心的人、今天的火種。往下捲還有座談會週和廣布目標。', '#home'],
+  ['歡迎來到中區男子部網站', '首頁一打開就有今天和這週的活動、座談會時間、最新傳達事項。', '#home'],
+  ['找資料', '「資料」頁上面有搜尋框，打關鍵字就能找檔案、傳達重點和活動，也可以選月份和類別。', '#files'],
   ['名單和點名', '「名單」看得到你範圍裡的每一位。活動當天到「活動點名」打勾，出席就會記下來。', '#roster'],
   ['鼓勵和關懷紀錄', '「鼓勵」列出兩個月沒出席的人。打完電話、家訪完，按「寫紀錄」記下來，還可以設定下次聯絡的日子。', '#encourage'],
   ['放到手機桌面', '把網站加到手機桌面，就能像 App 一樣打開；同一支手機 30 天內不用再登入。', '#home']
@@ -1261,17 +1285,53 @@ async function checkApi(body) {
 }
 const DOC_KINDS = ['男子部資料', '全國區長會資料', '其他'];
 const kindOf = d => DOC_KINDS.includes(d.kind) ? d.kind : '其他';
+const docList = () => liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
+const isNew = d => d.at && Date.now() - d.at < 7 * 864e5;
+const docRow = (d, admin) => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span>${isNew(d) ? '<span class="tag newt">新</span>' : ''}<div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.month.replace('-', '.'))}・${esc(kindOf(d))}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`;
+const fileLinks = () => [['座談會表', '#meetings'], ['創價班執勤表', '#sokaban', 0], ['創價班年度企劃', '#sokaban', 2], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']];
+const linkRow = ([n, u, sk]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'}${sk === undefined ? '' : ` data-skt="${sk}"`} style="color:var(--ink)"><div class="main"><b>${esc(n)}</b></div><span style="color:var(--b);font-weight:700">${u[0] === '#' ? '→' : '↗'}</span></a>`;
+/* 資料頁的搜尋：檔名、傳達重點的內容、行事曆、常用連結一起找。空格隔開＝每個詞都要有；台／臺這類異體字算同一個字 */
+const ymTxt = m => { const [y, mo] = String(m).split('-').map(Number); return `${m} ${y}.${mo} ${y}年${mo}月`; };
+const hlKind = h => { const d = (auth.docs || []).find(x => x.id === h.doc); return d ? kindOf(d) : ''; };
+function fileResults() {
+  const st = pages.files.st, admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0, kd = st.kd, m = st.m;
+  const docs = docList().filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv) && (kd === '全部' || kindOf(d) === kd) && (!m || d.month === m)).sort((a, b) => b.month.localeCompare(a.month) || (lvOf(b.lv) === '區級以上') - (lvOf(a.lv) === '區級以上') || b.at - a.at);
+  const filt = kd !== '全部' || st.lv !== '全部' || !!m, terms = vNorm(st.q).split(/\s+/).filter(Boolean);
+  const clear = filt ? '<button class="chip" data-fclr="1" style="margin-top:10px;font-size:14px">不篩選，看全部</button>' : '';
+  if (!terms.length) {
+    const months = [...new Set(docs.map(d => d.month))];
+    const any = docList().some(d => d.live || canSee(d.lv));
+    return (months.length ? months.map(x => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(x.replace('-', '.'))}</span><h2>月份資料</h2></div>${DOC_KINDS.map(k => [k, docs.filter(d => d.month === x && kindOf(d) === k)]).filter(([, l]) => l.length).map(([k, l]) => `<h3 class="dockind">${k}</h3><div class="list">${l.map(d => docRow(d, admin)).join('')}</div>`).join('')}</section>`).join('')
+      : `<div class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${any ? '這個分類目前沒有資料。' : admin ? '還沒有資料，從上面上傳第一份。' : '目前沒有你可以看的檔案。'}${any ? `<br>${clear}` : ''}</div>`)
+      + (st.lv === '全部' ? hlCards(0, m, kd) : '');
+  }
+  const hit = (...t) => { const x = vNorm(t.join(' ')); return terms.every(q => x.includes(q)); };
+  const fd = docs.filter(d => hit(d.name, kindOf(d), ymTxt(d.month), lvOf(d.lv)));
+  const fh = st.lv !== '全部' || !live() ? [] : (auth.hls || []).filter(h => (!m || h.month === m) && (kd === '全部' || hlKind(h) === kd) && hit(h.t, h.s, h.c, h.src, ymTxt(h.month)));
+  const plain = kd === '全部' && st.lv === '全部';
+  const fe = plain ? calEvs().filter(e => e.d >= today && calInScope(e) && (!m || e.ds.startsWith(m)) && hit(e.t, e.p, md(e.d), ymTxt(e.ds.slice(0, 7)))).sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s))) : [];
+  const fl = plain && !m ? fileLinks().filter(x => hit(x[0])) : [];
+  const line = h => { const l = String(h.c || '').split('\n').map(x => x.replace(/\|/g, ' ').replace(/<br>/g, ' ').trim()).find(x => { const v = vNorm(x); return terms.some(q => v.includes(q)); }) || hlSum(h) || ''; return l.length > 80 ? l.slice(0, 78) + '…' : l; };
+  const sec = (t, n, body) => n ? `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><h2>${t}</h2><span class="sample">${n} 筆</span></div>${body}</section>` : '';
+  const n = fd.length + fh.length + fe.length + fl.length;
+  if (!n) return `<div class="card" style="margin:16px 20px 0;font-size:14px"><b>找不到「${esc(st.q.trim())}」</b><p style="margin:6px 0 0;color:var(--mute)">換個短一點的詞試試。檔案是用檔名找的，還沒整理重點的 PDF 內文找不到。</p>${clear}</div>`;
+  return sec('檔案', fd.length, `<div class="list">${fd.map(d => docRow(d, admin)).join('')}</div>`)
+    + sec('傳達重點', fh.length, `<div class="hlcards">${fh.map(h => `<details class="card hlcard" style="border-left:6px solid var(--b)"><summary><span class="hltop"><span class="tag b">${esc(h.month.replace('-', '.'))}</span></span><b>${esc(h.t.split('｜').pop())}</b><span class="hlone">${esc(line(h))}</span>${h.c ? '<span class="hlmore">看細節</span>' : ''}</summary>${h.c ? `<div class="hlbody">${hlBody(h.c)}</div>` : ''}<small class="hlsrc">出處：${esc(h.src)}</small></details>`).join('')}</div>`)
+    + sec('接下來的活動', fe.length, `<div class="list">${fe.slice(0, 10).map(e => `<div class="row wkrow"><span class="wkd"><b class="num" style="color:${evColor(e.hq)}">${md(e.d)}</b><small>週${WK[e.d.getDay()]}</small></span><div class="main"><b>${esc(e.t)}</b><small>${esc([e.s ? e.s + (e.e ? '–' + e.e : '') : '整天', e.p].filter(Boolean).join('・'))}</small></div></div>`).join('')}${fe.length > 10 ? `<p class="wkh">還有 ${fe.length - 10} 場，多打一個詞會更準</p>` : ''}</div>`)
+    + sec('連結', fl.length, `<div class="list">${fl.map(linkRow).join('')}</div>`);
+}
 pages.files = () => {
-  const docs = liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
-  const st = pages.files.st || (pages.files.st = { lv: '全部', kd: '全部' }), uf = st.form || {};
-  const inLv = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv)).sort((a, b) => b.month.localeCompare(a.month) || (lvOf(b.lv) === '區級以上') - (lvOf(a.lv) === '區級以上') || b.at - a.at);
-  const kd = st.kd || '全部', seen = inLv.filter(d => kd === '全部' || kindOf(d) === kd);
-  const months = [...new Set(seen.map(d => d.month))];
+  const docs = docList();
+  const st = pages.files.st || (pages.files.st = { lv: '全部', kd: '全部', m: '', q: '' }), uf = st.form || {};
+  const inLv = docs.filter(d => (d.live || canSee(d.lv)) && (st.lv === '全部' || lvOf(d.lv) === st.lv) && (!st.m || d.month === st.m));
+  const kd = st.kd;
+  const months = [...new Set([...docs.filter(d => d.live || canSee(d.lv)).map(d => d.month), ...(live() ? (auth.hls || []).map(h => h.month) : [])])].filter(Boolean).sort().reverse();
+  if (st.m && !months.includes(st.m)) st.m = '';
+  const lvs = Object.keys(LEVELS).filter(canSee);
   const admin = liveDocs() ? !!auth.docAdmin : role.lvl === 0;
   return `${head('home', '資料')}
-  ${title('BRIEFING', '', '傳達', '事項', '每個月的男子部資料和全國區長會資料，都放在這裡。')}
-  ${roleSelect()}
-  ${hlCards(0, st.hm)}
+  ${title('BRIEFING', '找', '資料', '', '傳達事項、每個月的重點和活動，都可以從這裡找。')}
+  ${live() ? '' : roleSelect()}
   ${admin ? `<section class="sec"><details class="upwrap"${picked.length || st.busy ? ' open' : ''}><summary class="btn" style="display:flex;justify-content:center;align-items:center">＋ 上傳這個月的資料</summary><form class="card" id="upForm" style="border:2px solid var(--b);margin-top:10px"><h2 style="margin-bottom:4px">上傳這個月的資料${liveDocs() ? '' : ' <span class="tag y" style="vertical-align:middle">試作</span>'}</h2><p style="margin:0 0 12px;font-size:13px;color:var(--mute)">只有區男子部長、區男子部企劃長看得到這個上傳區。</p>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
      <label style="font-size:14px;font-weight:700">月份<input id="upMonth" type="month" value="${esc(uf.month || thisMonth())}" style="width:100%;min-height:48px;border-radius:14px;border:1.5px solid #E4E7EC;padding:0 10px;font:inherit;font-size:16px;margin-top:4px"></label>
@@ -1281,12 +1341,12 @@ pages.files = () => {
     <label id="drop" style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #98A2B3;border-radius:16px;padding:18px;text-align:center;cursor:pointer;background:#F9FAFB"><b style="color:var(--b)">點這裡選檔案，或把檔案拖進來</b><small style="font-size:13px;color:var(--mute)">PDF、Word、PPT、圖片都可以，一次可以選很多個</small><input id="upFile" type="file" multiple style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="upList" style="font-size:14px;margin-top:8px">${pickedHtml()}</div>
     <button class="btn" type="submit" id="upBtn"${st.busy ? ' disabled' : ''} style="width:100%;margin-top:12px">${st.busy ? esc(st.busy) : liveDocs() ? '上傳，大家打開網站就看得到' : '加入清單（試作：只存在這台裝置）'}</button></form></details></section>` : ''}
-  ${docs.some(d => d.live || canSee(d.lv)) ? `<div class="tabs" role="group" aria-label="資料類別" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);margin-top:20px">${['全部', ...DOC_KINDS].map(k => `<button class="${kd === k ? 'on' : ''}" aria-pressed="${kd === k}" data-dkd="${k}">${k === '全部' ? k : k.replace(/資料$/, '')}<small>${inLv.filter(d => k === '全部' || kindOf(d) === k).length} 份</small></button>`).join('')}</div>` : ''}
-  <div class="chips" style="padding:14px 20px 0;align-items:center"><span style="font-size:13px;font-weight:700;color:var(--mute)">給誰看</span>${['全部', ...Object.keys(LEVELS)].filter(l => l === '全部' || canSee(l)).map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>
-  ${months.length ? months.map(m => `<section class="sec" style="padding-top:18px"><div class="sechead" style="justify-content:flex-start"><span class="num" style="font-size:28px;color:var(--b)">${esc(m.replace('-', '.'))}</span><h2>月份資料</h2></div>${DOC_KINDS.map(k => [k, seen.filter(d => d.month === m && kindOf(d) === k)]).filter(([, ds]) => ds.length).map(([k, ds]) => `<h3 class="dockind">${k}</h3><div class="list">${ds.map(d => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span><div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`).join('')}</div>`).join('')}</section>`).join('')
-    : `<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">${admin ? docs.length ? '這個分類目前沒有資料。' : '還沒有資料，從上面上傳第一份。' : docs.length ? '這個分類目前沒有資料。' : '這個月還沒有傳達資料。'}</p>`}
-  <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">
-   ${[['座談會表', '#meetings'], ['創價班執勤表', '#sokaban'], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']].map(([n, u]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'} style="color:var(--ink)"><div class="main"><b>${n}</b></div><span style="color:var(--b);font-weight:700">↗</span></a>`).join('')}</div></section>
+  <div style="padding:16px 20px 0"><input class="search" id="dq" type="search" enterkeyhint="search" placeholder="打關鍵字，例如 座談會、區長會" value="${esc(st.q)}" aria-label="搜尋資料" autocomplete="off"></div>
+  ${months.length > 1 ? `<div class="chips fmonths" role="group" aria-label="月份">${['', ...months].map(x => `<button class="chip ${st.m === x ? 'on' : ''}" aria-pressed="${st.m === x}" data-dm="${esc(x)}">${x ? esc(x.replace('-', '.')) : '全部月份'}</button>`).join('')}</div>` : ''}
+  ${docs.some(d => d.live || canSee(d.lv)) ? `<div class="tabs" role="group" aria-label="資料類別" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);margin-top:12px">${['全部', ...DOC_KINDS].map(k => `<button class="${kd === k ? 'on' : ''}" aria-pressed="${kd === k}" data-dkd="${k}">${k === '全部' ? k : k.replace(/資料$/, '')}<small>${inLv.filter(d => k === '全部' || kindOf(d) === k).length} 份</small></button>`).join('')}</div>` : ''}
+  ${lvs.length > 1 ? `<div class="chips" style="padding:14px 20px 0;align-items:center"><span style="font-size:13px;font-weight:700;color:var(--mute)">給誰看</span>${['全部', ...lvs].map(l => `<button class="chip ${st.lv === l ? 'on' : ''}" data-dlv="${l}">${l}</button>`).join('')}</div>` : ''}
+  <div id="fres" aria-live="polite">${fileResults()}</div>
+  <section class="sec"><div class="sechead"><h2>常用連結</h2></div><div class="list">${fileLinks().map(linkRow).join('')}</div></section>
   <p class="note">${liveDocs() ? '檔案存在區男子部長的雲端硬碟（不公開），只有登入、而且有權限的幹部能在這裡看：「區級以上」只有區級看得到，「地區級以上」所有幹部都看得到。PDF 和圖片可以直接看內容，Word、PPT 請下載或先存成 PDF 再上傳。' : ''}</p><p class="note" style="${liveDocs() ? 'display:none' : ''}">試作版的檔案只存在這台手機，而且重新整理後就打不開，只留清單。正式版會存進雲端資料夾的「傳達事項／月份／區級或地區級」，其他人打開網站就看得到。用首頁或名單頁的「示範身分」換成本部或地區幹部，就能看到他看得到哪幾級的資料。</p>`;
 };
 
@@ -1316,7 +1376,7 @@ function render() {
   if (p === 'org' && !off && (!LIVE || live())) orgAfter();
   mountBtn(); attShow();
   document.body.classList.toggle('guest', LIVE && !live() && p !== 'fire');
-  const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看名單';
+  const sm = document.getElementById('stripMode'); if (sm) sm.textContent = !LIVE ? '示範版・人名電話皆為範例' : live() ? (auth.me.name || '') + '・' + (auth.me.role || '已登入') : '登入後看活動和資料';
   document.querySelectorAll('#nav a').forEach(a => { const on = a.dataset.r === p || (!document.querySelector('#nav a[data-r="' + p + '"]') && a.dataset.r === navMap[p]); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   if (moreBtn) moreBtn.classList.toggle('on', !document.querySelector('#nav a.m.on'));
   document.title = '台中中區男子部';
@@ -1342,6 +1402,12 @@ app.addEventListener('click', e => {
   if (bk) { e.preventDefault(); if (pages.attend.st) pages.attend.st.ev = ''; render(); return scrollTo(0, 0); }
   const go = e.target.closest('[data-goto]');
   if (go) { e.preventDefault(); return openCare(go.dataset.goto); }
+  const gq = e.target.closest('[data-goq]');
+  if (gq) { e.preventDefault(); history.pushState(null, '', '#files'); render(); scrollTo(0, 0); document.getElementById('dq')?.focus(); return; } // 同一次點擊就放游標，iPhone 才會跳出鍵盤
+  const sk = e.target.closest('[data-skt]');
+  if (sk) { pages.sokaban.st = { t: +sk.dataset.skt, edit: null }; return; }
+  const wkl = e.target.closest('[data-wk]');
+  if (wkl) { store.set('calW', +wkl.dataset.wk); return; }
   const t = e.target.closest('button');
   if (!t) return;
   const d = t.dataset;
@@ -1382,7 +1448,8 @@ app.addEventListener('click', e => {
   if (d.dlv) { pages.files.st.lv = d.dlv; return rerender(); }
   if (d.dview) return viewDoc(d.dview);
   if (d.dhl) return editHl(d.dhl);
-  if (d.hm) { pages.files.st.hm = d.hm; return rerender(); }
+  if (d.dm !== undefined) { pages.files.st.m = d.dm; return rerender(); }
+  if (d.fclr) { Object.assign(pages.files.st, { m: '', kd: '全部', lv: '全部' }); return rerender(); }
   if (t.id === 'todoEdit') return editTodo(t.dataset.m);
   if (t.id === 'rpPrint') return print();
   if (t.id === 'tourOpen') return showTour(0);
@@ -1432,6 +1499,7 @@ let dirtyForm = null;
 app.addEventListener('input', e => {
   const t = e.target;
   if (t.form) { dirtyForm = t.form; if (t.form.classList.contains('careForm')) keepDraft(t.form); if (t.form.id === 'upForm') pages.files.st.form = { month: t.form.querySelector('#upMonth').value, kind: t.form.querySelector('#upKind').value, lv: (t.form.querySelector('input[name=upLv]:checked') || {}).value }; }
+  if (t.id === 'dq') { pages.files.st.q = t.value; document.getElementById('fres').innerHTML = fileResults(); return; } // 只換結果，不動輸入框，注音打到一半不會斷
   if (t.id === 'mq' || t.id === 'rq' || t.id === 'eq' || t.id === 'lq' || t.id === 'aq') {
     const st = t.id === 'aq' ? pages.attend.st : t.id === 'mq' ? pages.meetings.st : t.id === 'eq' ? pages.encourage.st : t.id === 'lq' ? pages.logins.st : pages.roster.st; st.q = t.value;
     const pos = t.selectionStart; rerender(); const n = document.getElementById(t.id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} }
@@ -1724,6 +1792,7 @@ async function uploadDocs() {
   } finally { clearInterval(tick); st.busy = ''; }
   // 沒傳成功的留在清單裡，修好再按一次就好
   picked = failed.map(x => x[0]); dirtyForm = null; if (!failed.length) st.form = null;
+  if (n) { st.q = ''; if (st.m) st.m = month; }
   if (n && st.kd !== '全部') st.kd = kind; // 剛傳好的檔案要看得到
   if (location.hash === '#files') rerender();
   if (failed.length) attNote((n ? '已上傳 ' + n + ' 個，' : '') + '有 ' + failed.length + ' 個沒上傳成功：' + failed.map(([f, w]) => f.name + '（' + w + '）').join('、'));
@@ -1990,22 +2059,23 @@ function autoSum(c) {
 const bigNum = h => h.replace(/(\d{1,2}\s*\/\s*\d{1,2}(?:\s*[（(][一二三四五六日][)）])?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d+(?:[.,]\d+)?\s*(?:%|人|名|場|戶|位|件|份))/g, '<b class="hlnum">$1</b>');
 const hlSum = h => h.s || autoSum(h.c);
 function todosOf(m) { return (auth.hls || []).filter(h => h.doc === 'todo:' + m); }
-function hlCards(max, pickM) {
-  const all = auth.hls || []; if (!live()) return '';
+function hlCards(max, pickM, kd) {
+  if (!live()) return '';
+  const byKd = kd && kd !== '全部', all = (auth.hls || []).filter(h => !byKd || hlKind(h) === kd);
   const admin = !!auth.docAdmin;
   const months = [...new Set(all.map(h => h.month))].sort().reverse();
-  if (!months.length && !admin) return '';
-  const m = months.includes(pickM) ? pickM : months[0] || thisMonth();
+  if (!months.length && (!admin || byKd) || pickM && !admin && !months.includes(pickM)) return '';
+  const m = pickM || months[0] || thisMonth();
   const list = all.filter(h => h.month === m && !/^todo:/.test(h.doc)), todo = todosOf(m);
+  if (byKd && !list.length) return '';
   const card = h => { const k = h.k || topicOf(h), [c, bg] = HL_TC[k]; return `<details class="card hlcard" style="border-left:6px solid ${c}"><summary><span class="hltop"><span class="tag" style="background:${bg};color:${c}">${k}</span>${h.aud !== '全體' ? `<span class="tag ${h.aud === '區級' ? 'r' : 'b'}">${esc(h.aud)}</span>` : ''}<small>${esc(h.t.includes('｜') ? h.t.split('｜')[0] : '')}</small></span><b>${esc(h.t.split('｜').pop())}</b><span class="hlone">${bigNum(esc(hlSum(h)))}</span><span class="hlmore">看細節</span></summary><div class="hlbody">${hlBody(h.c)}</div><small class="hlsrc">出處：${esc(h.src)}</small></details>`; };
-  const todoBox = todo.length || admin && !max ? `<div class="todo"><div class="todoh"><b>${(+m.slice(5))}月要做的事</b>${admin && !max ? `<button class="chip" id="todoEdit" data-m="${m}" style="font-size:13px;min-height:34px;padding:0 12px">${todo.length ? '修改' : '＋ 寫這個月要做的事'}</button>` : ''}</div>${todo.length ? `<ol>${todo.map(h => `<li>${bigNum(esc(h.t))}${h.aud !== '全體' ? ` <span class="tag ${h.aud === '區級' ? 'r' : 'b'}" style="font-size:11px">${esc(h.aud)}</span>` : ''}</li>`).join('')}</ol>` : '<p style="margin:6px 0 0;font-size:13px;color:var(--mute)">還沒寫。寫三到五條，每條一句：日期、誰、做什麼。</p>'}</div>` : '';
+  const todoBox = byKd ? '' : todo.length || admin && !max ? `<div class="todo"><div class="todoh"><b>${(+m.slice(5))}月要做的事</b>${admin && !max ? `<button class="chip" id="todoEdit" data-m="${m}" style="font-size:13px;min-height:34px;padding:0 12px">${todo.length ? '修改' : '＋ 寫這個月要做的事'}</button>` : ''}</div>${todo.length ? `<ol>${todo.map(h => `<li>${bigNum(esc(h.t))}${h.aud !== '全體' ? ` <span class="tag ${h.aud === '區級' ? 'r' : 'b'}" style="font-size:11px">${esc(h.aud)}</span>` : ''}</li>`).join('')}</ol>` : '<p style="margin:6px 0 0;font-size:13px;color:var(--mute)">還沒寫。寫三到五條，每條一句：日期、誰、做什麼。</p>'}</div>` : '';
   if (max) {
     if (!list.length && !todo.length) return '';
     return `<section class="sec"><div class="sechead"><h2>${esc(m.replace('-', '.'))} 傳達重點</h2><a href="#files" style="font-size:14px;font-weight:700">全部 ${list.length} 則 →</a></div>${todoBox}<div class="hlcards">${list.slice(0, todo.length ? 2 : max).map(card).join('')}</div></section>`;
   }
   const groups = HL_TOPIC.map(k => [k, list.filter(h => (h.k || topicOf(h)) === k)]).filter(g => g[1].length);
-  return `<section class="sec"><div class="sechead"><h2>傳達重點</h2></div>
-   ${months.length > 1 ? `<div class="chips" style="padding:0 0 10px">${months.map(x => `<button class="chip ${x === m ? 'on' : ''}" data-hm="${x}">${esc(x.replace('-', '.'))}</button>`).join('')}</div>` : `<p style="margin:0 0 8px;font-weight:700;color:var(--b)">${esc(m.replace('-', '.'))}</p>`}
+  return `<section class="sec"><div class="sechead"><h2>${esc(m.replace('-', '.'))} 傳達重點</h2></div>
    ${todoBox}
    ${groups.map(([k, l]) => `<h3 class="hlgh" style="color:${HL_TC[k][0]}">${k}<small>${l.length}</small></h3><div class="hlcards">${l.map(card).join('')}</div>`).join('') || (admin ? '<p style="font-size:14px;color:var(--mute)">這個月還沒整理重點：上傳 PDF 後按「整理重點」。</p>' : '')}
    ${list.length ? '<p style="font-size:12px;color:var(--mute);margin:8px 2px 0">點卡片看原文和表格。黃底是提到男子部的句子。</p>' : ''}</section>`;
