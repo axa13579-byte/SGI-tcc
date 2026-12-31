@@ -72,7 +72,7 @@ const live = () => auth.state === 'in';
 /* 名單開關：後台回 roster:true 才顯示名單（試算表「設定」分頁的「名單顯示」填「開」）。
  * 沒有開的時候，名單、電話、出席、關懷，還有座談會、執勤、擔當裡的姓名一收到就丟掉，不放進畫面也不存在手機。
  * 還沒存好的點名（zq_pend，只有代碼沒有姓名）留著，開回來再接著存。 */
-const OFF_PAGES = ['encourage', 'roster', 'attend', 'attsum', 'students', 'org', 'trend', 'report', 'check', 'approve', 'logins'];
+const OFF_PAGES = ['encourage', 'roster', 'attend', 'attsum', 'org', 'trend', 'report', 'check', 'approve', 'logins'];
 const listOff = () => LIVE && live() && !auth.roster;
 const noHost = m => { const x = Object.assign({}, m); ['host', 'addr', 'tel', 'guide', 'guideT', 'guideTel', 'gosho', 'goshoT', 'goshoTel', 'mc', 'relax', 'note'].forEach(k => { delete x[k]; }); return x; };
 function scrub(j) {
@@ -187,7 +187,7 @@ function signOut() {
 }
 const inLine = /\bLine\//i.test(navigator.userAgent);
 // 從哪一頁進來，就講清楚登入後要做什麼；登入完會留在原本那一頁
-const GATE_T = { calendar: '登入查看活動', attend: '登入開始點名', meetings: '登入查看座談會', encourage: '登入看鼓勵名單', files: '登入看傳達事項', sokaban: '登入看執勤表' };
+const GATE_T = { calendar: '登入查看活動', attend: '登入開始點名', meetings: '登入查看座談會', encourage: '登入看鼓勵名單', files: '登入看傳達事項', sokaban: '登入看執勤表', students: '登入看學生部企劃' };
 const gate = () => {
   if (!LIVE || live()) return '';
   const a = auth.applyFor;
@@ -480,8 +480,8 @@ const fireTile = () => `<div class="duo" style="grid-template-columns:minmax(0,1
 pages.home = () => {
   const ppl = myPeople();
   const goals = [['個人資料卡', 6, 10, B], ['御本尊', 1, 2, Y], ['My創新', 8, 12, R], ['實動會員數', 14, 18, B]].map(([n, a, g, c]) => { const k = Math.max(1, myAreas().length); return [n, a * k, g * k, c]; });
-  // 名單關著時只放用得到的六格，不重複；「名單顯示」改回「開」就換回原本九格
-  const tiles = listOff() ? [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['找資料', '資', 'files', R, '#FDE7EA'], ['創價班執勤', '創', 'sokaban', B, '#E7EDFA', 0], ['創價班年度企劃', '企', 'sokaban', Y, '#FFF4D1', 2], ['抽火種', '火', 'fire', R, '#FDE7EA']] : [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
+  // 名單關著時只放用得到的幾格，不重複；「名單顯示」改回「開」就換回原本九格
+  const tiles = listOff() ? [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['找資料', '資', 'files', R, '#FDE7EA'], ['創價班執勤', '創', 'sokaban', B, '#E7EDFA', 0], ['創價班年度企劃', '企', 'sokaban', Y, '#FFF4D1', 2], ['學生部年度企劃', '學', 'students', R, '#FDE7EA'], ['抽火種', '火', 'fire', R, '#FDE7EA']] : [['活動行事曆', '曆', 'calendar', B, '#E7EDFA'], ['座談會表', '座', 'meetings', Y, '#FFF4D1'], ['鼓勵追蹤', '勵', 'encourage', R, '#FDE7EA'], ['組織層級', '層', 'org', R, '#FDE7EA'], ['人才單位', '才', 'students', B, '#E7EDFA'], ['資料庫', '資', 'files', Y, '#FFF4D1'], ['學生部', '學', 'students', Y, '#FFF4D1'], ['創價班', '創', 'sokaban', B, '#E7EDFA'], ['傳達事項', '傳', 'files', R, '#FDE7EA']];
   return `
   <div class="hhead"><div class="brand"><b>TAICHUNG CENTRAL</b><span>台中中區 男子部</span></div>
   <a class="fire" href="#fire"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#FFC20E" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5.5C9.8 9.5 11 10 11.5 11 12.5 8 12 5 12 2z"/></svg>抽火種</a></div>
@@ -850,7 +850,8 @@ pages.attsum = () => {
 };
 
 pages.students = () => {
-  const st = pages.students.st || (pages.students.st = { t: '大學部' });
+  const st = pages.students.st || (pages.students.st = { t: '全年' });
+  const year = st.t === '全年', hide = listOff();
   const stem = st.t.replace(/部$/, '');
   // 學生部職稱：職務裡有「大學部」之類的（例如 區大學部負責人），或人才單位括號裡的職務（例如 大學部(助理)）
   const sRoles = p => {
@@ -860,18 +861,69 @@ pages.students = () => {
   };
   const ps = myPeople().filter(p => hasT(p, st.t) || sRoles(p).length).map(p => Object.assign({}, p, { sr: sRoles(p) })).sort((a, b) => (b.sr.length ? 1 : 0) - (a.sr.length ? 1 : 0));
   // 標題寫到這個單位、或寫「學生部」（全部學生部共同）的活動；「大研」「國高」是兩個單位共同
-  const unitRe = { '大學部': /大學|大研|學生部/, '研究生部': /研究生|大研|學生部/, '高中部': /高中|國高|學生部/, '國中部': /國中|國高|學生部/ }[st.t];
+  const unitRe = { '大學部': /大學|大研|學生部/, '研究生部': /研究生|大研|學生部/, '高中部': /高中|國高|學生部/, '國中部': /國中|國高|學生部/ }[st.t] || /大學部|大學會|研究生|大研|高中|國中|國高|學生部/;
   const sEvs = calEvs().filter(e => e.d >= today && unitRe.test(e.t) && calInScope(e)).sort((a, b) => a.d - b.d || String(a.s).localeCompare(String(b.s)));
-  return `${head('home', '人才單位')}
+  return `${head('home', hide ? '首頁' : '人才單位')}
   ${title('STUDENT DIVISION', '', '學生部', '基地', '學業和信心一起成長，大哥們陪你走。')}${gate()}
-  <div class="tabs" style="grid-template-columns:repeat(4,minmax(0,1fr))">${['大學部', '研究生部', '高中部', '國中部'].map(t => `<button class="${st.t === t ? 'on' : ''}" data-st="${t}">${t}</button>`).join('')}</div>
-  <div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+  <div class="tabs" style="grid-template-columns:repeat(5,minmax(0,1fr))">${['全年', '國中部', '高中部', '大學部', '研究生部'].map(t => `<button class="${st.t === t ? 'on' : ''}" data-st="${t}" aria-pressed="${st.t === t}" style="font-size:14px;padding:0;white-space:nowrap">${t}</button>`).join('')}</div>
+  ${splanTab(st)}
+  <section class="sec"><div class="sechead"><h2>活動提醒</h2></div>${sEvs.length ? `<div class="list">${sEvs.map(e => `<a class="row" href="#calendar" style="color:var(--ink)"><span class="num" style="font-size:18px;color:${evColor(e.hq)};width:50px;flex:none">${md(e.d)}</span><div class="main"><b style="font-size:15px">${esc(e.t)}</b><small>週${WK[e.d.getDay()]}・${[e.s ? esc(e.s) : '整天', esc(e.p)].filter(Boolean).join('・')}</small></div></a>`).join('')}</div>` : `<div class="card" style="color:var(--mute);font-size:14px">近期日曆上沒有${year ? '學生部' : st.t}的活動。Google 日曆的活動標題寫上「${year ? '學生部' : st.t}」，這裡就會自動列出來。</div>`}</section>
+  ${hide || year ? '' : `<div style="margin:14px 20px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
    <div class="card" style="text-align:center;padding:12px;background:var(--b);color:#fff"><span class="num" style="font-size:28px">${ps.length}</span><div style="font-size:13px">${st.t}人數</div></div>
    <div class="card" style="text-align:center;padding:12px"><span class="num" style="font-size:28px;color:var(--b)">${ps.filter(p => attNow(p).yes).length}</span><div style="font-size:13px">本月有出席</div></div>
    <div class="card" style="text-align:center;padding:12px;background:var(--r);color:#fff"><span class="num" style="font-size:28px">${ps.filter(p => !attNow(p).yes).length}</span><div style="font-size:13px">本月未出席</div></div></div>
-  <section class="sec"><div class="sechead"><h2>活動提醒</h2></div>${sEvs.length ? `<div class="list">${sEvs.map(e => `<a class="row" href="#calendar" style="color:var(--ink)"><span class="num" style="font-size:18px;color:${evColor(e.hq)};width:50px;flex:none">${md(e.d)}</span><div class="main"><b style="font-size:15px">${esc(e.t)}</b><small>週${WK[e.d.getDay()]}・${[e.s ? esc(e.s) : '整天', esc(e.p)].filter(Boolean).join('・')}</small></div></a>`).join('')}</div>` : `<div class="card" style="color:var(--mute);font-size:14px">近期日曆上沒有${st.t}的活動。Google 日曆的活動標題寫上「${st.t}」，這裡就會自動列出來。</div>`}</section>
-  <section class="sec"><div class="sechead"><h2>2027 年度企畫</h2></div><div class="card" style="border:1.5px dashed #D0D5DD;box-shadow:none;background:transparent"><b>整年企畫內容待補上</b><p style="margin:4px 0 0;font-size:14px;color:var(--mute)">收到明年度企畫書後，這裡會列出${st.t}每個月的主題和重點活動。</p></div></section>
-  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}${twinTag(p)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div>${(x => `<span class="tag ${x.yes ? 'b' : 'y'}" style="white-space:normal;text-align:center">${x.yes ? '本月' + attTxt(x) : '本月未出席'}</span>`)(attNow(p))}${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`;
+  <section class="sec"><div class="sechead"><h2>鼓勵名單</h2>${live() ? '' : '<span class="sample">示範資料</span>'}</div><div class="list">${ps.map(p => `<div class="row"><div class="main"><b>${esc(p.name)}${twinTag(p)} ${p.sr.map(r => `<span class="tag y" style="font-size:12px">${esc(r)}</span>`).join(' ')} ${p.age ? `<span style="font-size:13px;font-weight:500;color:var(--soft)">${esc(p.age)} 歲</span>` : ''}</b><small>${esc(aName(p.area))}・${esc(p.group)}</small></div>${(x => `<span class="tag ${x.yes ? 'b' : 'y'}" style="white-space:normal;text-align:center">${x.yes ? '本月' + attTxt(x) : '本月未出席'}</span>`)(attNow(p))}${telOf(p)}</div>`).join('') || '<p style="padding:16px;margin:0">你的範圍內目前沒有' + st.t + '。</p>'}</div></section>`}`;
+};
+
+/* ---------- 學生部年度企劃（內容登入後才從後台讀，不放在公開的程式裡）---------- */
+const splan = { d: null, err: '', busy: false };
+async function loadSplan() {
+  if (splan.busy) return;
+  splan.busy = true; splan.err = '';
+  const j = await docApi({ action: 'splan' }, 45e3);
+  splan.busy = false;
+  if (j.ok && j.plan) splan.d = j.plan;
+  else splan.err = j.error === 'unknown_action' || j.error === 'no_plan' ? '後台還沒放上學生部年度企劃，請晚一點再看。' : /token|expired/.test(j.error) ? '登入過期了，請登出再登入一次。' : '讀不到年度企劃，請再試一次。';
+  if (location.hash === '#students') rerender();
+}
+const spLis = ls => ls.length > 1 ? `<ul style="margin:4px 0 0;padding-left:20px;font-size:15px">${ls.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : `<div style="font-size:15px">${esc(ls[0] || '')}</div>`;
+const spFold = (t, tag, body, open) => `<details class="ar"${open ? ' open' : ''}><summary>${tag}<b style="flex:1;min-width:0">${esc(t)}</b><span style="color:var(--b);font-size:14px;font-weight:700;flex:none">看內容</span></summary><div style="padding:0 16px 14px">${body}</div></details>`;
+const spBlocks = rows => rows.map(([h, ls]) => `<div style="font-weight:700;margin-top:10px">${esc(h)}</div>${spLis(ls)}`).join('');
+// 月份用 202703 這種數字；跨到前一年的寫出年份
+const spMon = (x, y) => { const f = n => (Math.floor(n / 100) === y ? '' : Math.floor(n / 100) + ' 年 ') + n % 100; return x.a === x.b ? f(x.a) + ' 月' : f(x.a) + (Math.floor(x.a / 100) === Math.floor(x.b / 100) ? ' 至 ' : ' 月至 ') + f(x.b) + ' 月'; };
+const spDates = (p, unit) => {
+  const ls = p.dates.filter(([a, b, , u]) => parseD(b || a) >= today && (!unit || u.includes(unit)));
+  return ls.length ? `<section class="sec"><div class="sechead"><h2>重要日期</h2></div><div class="list">${ls.map(([a, b, t, u]) => { const A = parseD(a), B2 = b ? parseD(b) : null; return `<div class="row"><span class="num" style="font-size:18px;color:var(--b);width:92px;flex:none">${md(A)}${B2 ? '–' + (B2.getMonth() === A.getMonth() ? B2.getDate() : md(B2)) : ''}</span><div class="main"><b style="font-size:15px">${esc(t)}</b><small>週${WK[A.getDay()]}${B2 ? '至週' + WK[B2.getDay()] : ''}${unit ? '' : '・' + (u.length === 4 ? '國中、高中、大學、研究生部' : u.map(esc).join('、'))}</small></div></div>`; }).join('')}</div></section>` : '';
+};
+const splanTab = st => {
+  if (!live()) return '<p class="card" style="margin:16px 20px 0;color:var(--mute);font-size:14px">登入後才看得到年度企劃。</p>';
+  const p = splan.d;
+  if (!p) {
+    if (splan.err) return `<div class="card" style="margin:16px 20px 0"><p role="alert" style="margin:0 0 12px;font-size:15px">${esc(splan.err)}</p><button class="btn" id="splanRetry">再試一次</button></div>`;
+    setTimeout(loadSplan, 0);
+    return '<div class="card" style="margin:16px 20px 0"><p class="loadrow"><i class="spin" aria-hidden="true"></i><span role="status">正在讀年度企劃…</span></p></div>';
+  }
+  const y = today.getFullYear(), pdf = t => `<button class="btn ghost" data-spdf="${esc(st.t)}" style="width:100%;margin-top:12px">${t}</button>`;
+  if (st.t === '全年') {
+    const m = st.m || (y < p.year ? 1 : y > p.year ? 12 : today.getMonth() + 1);
+    const rows = p.rhythm.map(([u, ls]) => [u, ls.filter(([, a, b]) => a <= m && m <= b)]).filter(([, ls]) => ls.length);
+    return `<section class="sec" style="padding-top:16px"><div class="sechead"><h2>${esc(p.year)} 年度節奏</h2></div>
+   <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:12px">${Array.from({ length: 12 }, (_, i) => `<button class="chip ${m === i + 1 ? 'on' : ''}" data-spm="${i + 1}" aria-pressed="${m === i + 1}" style="padding:0;white-space:nowrap">${i + 1} 月</button>`).join('')}</div>
+   <div class="list">${rows.map(([u, ls]) => `<div class="row" style="align-items:flex-start"><div style="width:86px;flex:none;font-size:14px;font-weight:700;color:var(--b);padding-top:2px">${esc(u)}</div><div class="main">${ls.map(([n, a, b]) => `<b>${esc(n)}${a === b ? '' : ` <span style="font-size:13px;font-weight:500;color:var(--mute)">${a} 至 ${b} 月</span>`}</b>`).join('')}</div></div>`).join('') || '<p style="padding:16px;margin:0;color:var(--mute)">這個月沒有排定的活動。</p>'}</div>${pdf('看全年節奏圖 PDF')}</section>${spDates(p, '')}`;
+  }
+  const d = p.units[st.t], now = y * 100 + today.getMonth() + 1, mon = d.months.filter(x => !x.all);
+  let cur = mon.filter(x => x.a <= now && now <= x.b), next = false;
+  if (!cur.length) { const n = Math.min(...mon.filter(x => x.a > now).map(x => x.a)); cur = mon.filter(x => x.a === n); next = true; }
+  return `${cur.length ? `<section class="sec" style="padding-top:16px"><div class="card" style="background:var(--y)"><div style="font-size:13px;font-weight:700">${next ? '接下來' : '這個月進行中'}</div>${cur.map(x => `<div style="font-size:20px;font-weight:900;line-height:1.4">${esc(x.n)} <span style="font-size:13px;font-weight:700;white-space:nowrap">${spMon(x, p.year)}</span></div>`).join('')}</div></section>` : ''}
+  <section class="sec"><div class="sechead"><h2>${esc(p.year)} 年度重點</h2></div><div class="card"><p style="margin:0;font-size:15px">${esc(d.purpose)}</p></div>
+   <div class="list" style="margin-top:12px">${d.goals.map(([t, ls]) => spFold(t, '', spLis(ls))).join('')}</div>
+   <div class="card" style="margin-top:12px"><div style="font-size:13px;color:var(--mute)">閱讀書目</div>${d.books.map(x => `<div style="font-size:15px;font-weight:700">${esc(x)}</div>`).join('')}</div></section>
+  ${spDates(p, st.t)}
+  <section class="sec"><div class="sechead"><h2>每月節奏</h2></div><div class="list">${d.months.map(x => spFold(x.n, `<span style="width:78px;flex:none;font-size:14px;font-weight:700;color:var(--b)">${x.all ? '全年' : spMon(x, p.year)}</span>`, spLis(x.ls))).join('')}</div></section>
+  <section class="sec"><div class="sechead"><h2>今年和以往不同</h2></div><div class="list">${d.news.map(([t, ls]) => spFold(t, '', spLis(ls))).join('')}</div></section>
+  <section class="sec"><div class="sechead"><h2>提報和常見問題</h2></div><div class="list">${d.rules.map(x => spFold(x.t, '', spBlocks(x.rows))).join('')}</div>
+   ${d.links.length ? `<div class="list" style="margin-top:12px">${d.links.filter(x => /^https:/.test(x[1])).map(x => linkRow(x)).join('')}</div>` : ''}
+   ${pdf(`看${esc(st.t)}完整企劃 PDF`)}</section>`;
 };
 
 /* ---------- 創價班年度企劃（內容登入後才從後台讀，不放在公開的程式裡）---------- */
@@ -1301,7 +1353,7 @@ const kindOf = d => DOC_KINDS.includes(d.kind) ? d.kind : '其他';
 const docList = () => liveDocs() ? auth.docs.map(d => Object.assign({}, d, { at: Date.parse(String(d.at).replace(' ', 'T')) || 0, live: 1 })) : store.get('docs', []);
 const isNew = d => d.at && Date.now() - d.at < 7 * 864e5;
 const docRow = (d, admin) => `<div class="row docrow"><span class="tag ${lvOf(d.lv) === '區級以上' ? 'r' : 'b'}">${esc(lvOf(d.lv))}</span>${isNew(d) ? '<span class="tag newt">新</span>' : ''}<div class="main"><b style="font-size:15px;word-break:break-all">${esc(d.name)}</b><small>${esc(d.month.replace('-', '.'))}・${esc(kindOf(d))}・${fmtSize(d.size)}・${new Date(d.at).toLocaleDateString('zh-TW')} 上傳</small></div>${d.live ? `<button class="chip on" data-dview="${esc(d.id)}" style="font-size:14px;padding:0 12px">看內容</button>${admin && /\.pdf$/i.test(d.name) ? `<button class="chip" data-dhl="${esc(d.id)}" style="font-size:14px;padding:0 12px">${(auth.hls || []).some(h => h.doc === d.id) ? '改重點' : '整理重點'}</button>` : ''}` : blobs[d.id] ? `<a class="chip" style="display:flex;align-items:center;font-size:14px" href="${blobs[d.id].url || blobs[d.id]}" target="_blank" rel="noopener">開啟</a>` : ''}${admin ? `<button class="chip" ${d.live ? 'data-ddel' : 'data-del'}="${esc(d.id)}" aria-label="刪除 ${esc(d.name)}" style="font-size:14px;padding:0 12px">刪除</button>` : ''}</div>`;
-const fileLinks = () => [['座談會表', '#meetings'], ['創價班執勤表', '#sokaban', 0], ['創價班年度企劃', '#sokaban', 2], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']];
+const fileLinks = () => [['座談會表', '#meetings'], ['創價班執勤表', '#sokaban', 0], ['創價班年度企劃', '#sokaban', 2], ['學生部年度企劃（國中、高中、大學、研究生）', '#students'], ...(live() && auth.kyodai ? [['兄弟時光（創價班活動包、回饋表單）', auth.kyodai]] : []), ...(live() && D.settings.drive ? [['男子部雲端資料夾', D.settings.drive]] : []), ['池田大作每日箴言', 'https://www.daisakuikeda.org/cht/sub/quotations/index.html']];
 const linkRow = ([n, u, sk]) => `<a class="row" href="${esc(u)}"${u[0] === '#' ? '' : ' target="_blank" rel="noopener"'}${sk === undefined ? '' : ` data-skt="${sk}"`} style="color:var(--ink)"><div class="main"><b>${esc(n)}</b></div><span style="color:var(--b);font-weight:700">${u[0] === '#' ? '→' : '↗'}</span></a>`;
 /* 資料頁的搜尋：檔名、傳達重點的內容、行事曆、常用連結一起找。空格隔開＝每個詞都要有；台／臺這類異體字算同一個字 */
 const ymTxt = m => { const [y, mo] = String(m).split('-').map(Number); return `${m} ${y}.${mo} ${y}年${mo}月`; };
@@ -1383,7 +1435,7 @@ function guestPage(p) {
   ${inLine ? '' : a2hs()}`;
 }
 const offPage = () => `${head('home', '名單暫停顯示')}
-  <div class="card" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">名單暫時不在網站上顯示</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">夥伴名單、點名、鼓勵和組織圖先停用，資料都還在。行事曆、座談會時間、傳達事項和創價班執勤時間照常可以看。</p><a class="btn" href="#home" style="display:flex;justify-content:center;align-items:center">回首頁</a></div>`;
+  <div class="card" style="margin:16px 20px 0;border-left:6px solid var(--b)"><b style="font-size:18px">名單暫時不在網站上顯示</b><p style="margin:6px 0 12px;font-size:14px;color:var(--mute)">夥伴名單、點名、鼓勵和組織圖先停用，資料都還在。行事曆、座談會時間、傳達事項、創價班執勤時間和年度企劃照常可以看。</p><a class="btn" href="#home" style="display:flex;justify-content:center;align-items:center">回首頁</a></div>`;
 function render() {
   const r = (location.hash || '#home').slice(1);
   const p = pages[r] ? r : 'home';
@@ -1482,6 +1534,9 @@ app.addEventListener('click', e => {
   if (d.rf) { pages.roster.st.f = d.rf; return rerender(); }
   if (d.rhq) { pages.roster.st.hq = d.rhq; return rerender(); }
   if (d.st) { pages.students.st.t = d.st; return rerender(); }
+  if (d.spm) { pages.students.st.m = +d.spm; return rerender(); }
+  if (d.spdf) return viewSplanPdf(d.spdf);
+  if (t.id === 'splanRetry') { splan.err = ''; return rerender(); }
   if (d.ot) { pages.org.st.t = +d.ot; return rerender(); }
   if (d.oz) { const st = pages.org.st; if (d.oz === 'fit') { st.z = 0; st.fit = 1; } else st.z = Math.max(0.3, Math.min(1.4, Math.round(((st.z || 1) + 0.15 * d.oz) * 100) / 100)); return rerender(); }
   if (d.sk) { pages.sokaban.st.t = +d.sk; return rerender(); }
@@ -1852,6 +1907,10 @@ async function viewDoc(id) {
 async function viewPlanPdf() {
   const b = await docBlob('plan', { action: 'plan_pdf' });
   if (b) showDoc({ name: b.name }, 'plan', b.url, b.mime, false);
+}
+async function viewSplanPdf(unit) {
+  const b = await docBlob('splan-' + unit, { action: 'splan_pdf', unit });
+  if (b) showDoc({ name: b.name }, 'splan', b.url, b.mime, false);
 }
 async function docBlob(id, req) {
   if (blobs[id] && blobs[id].url) return blobs[id];

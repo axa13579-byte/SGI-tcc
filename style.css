@@ -423,7 +423,7 @@ body:has(#attFloat) #app{padding-bottom:160px}
 .ckForm{display:grid;gap:8px;font-size:15px}.ckForm small{color:var(--mute);font-size:13px}
 .ckopt{display:flex;gap:10px;align-items:center;min-height:44px}.ckopt input{width:22px;height:22px;flex:none;accent-color:var(--b)}
 /* 名單開關關著：選單不放名單類的頁面 */
-.listoff #nav a[data-r="encourage"],.listoff #nav a[data-r="roster"],.listoff #nav a[data-r="attend"],.listoff #nav a[data-r="students"],.listoff #nav a[data-r="org"],.listoff #nav a[data-r="trend"],.listoff #nav a[data-r="report"]{display:none!important}
+.listoff #nav a[data-r="encourage"],.listoff #nav a[data-r="roster"],.listoff #nav a[data-r="attend"],.listoff #nav a[data-r="org"],.listoff #nav a[data-r="trend"],.listoff #nav a[data-r="report"]{display:none!important}
 .listoff #nav a[data-r="files"]{display:flex}
 
 /* 首頁：這週活動、座談會日期、搜尋入口 */

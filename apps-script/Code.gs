@@ -74,6 +74,8 @@ function handle_(req) {
   if (req.action === 'sync') return syncAll_(ss, req, me, inScope, px, careLead && on ? careScope : null, on);
   if (req.action === 'plan') { const p = planData_(); return p ? { ok: true, plan: p } : { ok: false, error: 'no_plan' }; }
   if (req.action === 'plan_pdf') return planPdf_();
+  if (req.action === 'splan') { const p = splanData_(); return p ? { ok: true, plan: p } : { ok: false, error: 'no_plan' }; }
+  if (req.action === 'splan_pdf') return splanPdf_(req.unit);
   if (req.action === 'doc_up') return docUp_(ss, req, me);
   if (req.action === 'doc_get') return docGet_(ss, req, me, careLead);
   if (req.action === 'doc_del') return docDel_(ss, req, me);
@@ -659,6 +661,16 @@ function planData_() { try { return JSON.parse(planFile_('PlanData')); } catch (
 function planPdf_() {
   const p = planData_();
   try { return { ok: true, name: (p ? p.year : '') + ' 創價班年度企劃.pdf', mime: 'application/pdf', b64: planFile_('PlanPdf') }; } catch (e) { return { ok: false, error: 'no_plan' }; }
+}
+/* ---------- 學生部年度企劃 ----------
+ * 跟創價班一樣，登入的人都能看，內容不放公開的 GitHub：StudentData.html（JSON）、StudentPdf*.html（五份 PDF，base64）。
+ */
+const SPLAN_PDF = { '全年': ['StudentPdfYear', '學生部年度節奏'], '國中部': ['StudentPdfJunior', '國中部年度企劃'], '高中部': ['StudentPdfSenior', '高中部年度企劃'], '大學部': ['StudentPdfCollege', '大學部年度企劃'], '研究生部': ['StudentPdfGrad', '研究生部年度企劃'] };
+function splanData_() { try { return JSON.parse(planFile_('StudentData')); } catch (e) { console.warn('讀不到學生部年度企劃：' + e); return null; } }
+function splanPdf_(unit) {
+  const f = Object.prototype.hasOwnProperty.call(SPLAN_PDF, unit) ? SPLAN_PDF[unit] : null, p = f && splanData_();
+  if (!p) return { ok: false, error: 'no_plan' };
+  try { return { ok: true, name: p.year + ' ' + f[1] + '.pdf', mime: 'application/pdf', b64: planFile_(f[0]) }; } catch (e) { return { ok: false, error: 'no_plan' }; }
 }
 function docDel_(ss, req, me) {
   if (!canApprove_(me)) return { ok: false, error: 'no_permission' };
